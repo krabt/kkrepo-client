@@ -92,6 +92,7 @@ func NewClient(baseURL string, options ...Option) *Client {
 	for _, option := range config.restyOptions {
 		option(httpClient)
 	}
+	// Suppress only Resty's BasicAuth-over-HTTP warning; HTTP remains supported.
 	httpClient.SetLoggerWarnLevel(true)
 
 	return &Client{httpClient: httpClient}
