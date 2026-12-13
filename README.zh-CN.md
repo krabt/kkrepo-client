@@ -101,6 +101,9 @@ client := kkrepo.NewClient(
 应优先配置受信任的 CA。若使用不暴露 TLS 配置的自定义 HTTP transport，请直接在
 该 transport 上配置 TLS 行为。
 
+客户端支持 HTTP 和 HTTPS。使用 HTTP BasicAuth 时，Resty 的相关警告会被抑制，但
+HTTP 不会加密凭据；在不可信网络中请使用 HTTPS。
+
 ## 错误与响应体
 
 请求方法接收 `context.Context`。非成功 HTTP 响应会作为 `*kkrepo.APIError` 返回，

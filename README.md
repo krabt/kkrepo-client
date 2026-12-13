@@ -105,6 +105,10 @@ vulnerable to man-in-the-middle attacks. Do not use it in production; prefer
 configuring a trusted CA. If you provide a custom HTTP transport, configure its
 TLS settings directly when that transport does not expose a TLS configuration.
 
+The client supports both HTTP and HTTPS. The Resty warning for BasicAuth over
+HTTP is suppressed, but HTTP does not encrypt credentials; use HTTPS on
+untrusted networks.
+
 ## Errors and response bodies
 
 Requests accept a `context.Context`. Non-success HTTP responses are returned as
