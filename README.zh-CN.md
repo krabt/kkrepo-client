@@ -84,6 +84,23 @@ func run() error {
 凭据和 API token 都属于敏感信息：部分创建操作会在响应中返回 token，应安全保存，
 不要写入日志。
 
+## HTTPS 证书校验
+
+默认会校验 HTTPS 证书及主机名。仅在可信的本地开发环境连接自签名证书服务时，
+才显式关闭校验：
+
+```go
+client := kkrepo.NewClient(
+    baseURL,
+    kkrepo.WithBasicAuth(username, password),
+    kkrepo.WithInsecureSkipVerify(),
+)
+```
+
+此选项会关闭证书链和主机名校验，使连接容易受到中间人攻击。生产环境请勿使用；
+应优先配置受信任的 CA。若使用不暴露 TLS 配置的自定义 HTTP transport，请直接在
+该 transport 上配置 TLS 行为。
+
 ## 错误与响应体
 
 请求方法接收 `context.Context`。非成功 HTTP 响应会作为 `*kkrepo.APIError` 返回，

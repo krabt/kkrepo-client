@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,22 @@ func WithBasicAuth(username, password string) Option {
 			client.SetBasicAuth(username, password)
 		})
 	}
+}
+
+// WithInsecureSkipVerify disables TLS certificate verification.
+// Use only in trusted development environments; it is vulnerable to
+// man-in-the-middle attacks.
+func WithInsecureSkipVerify() Option {
+	return WithRestyOption(func(client *resty.Client) {
+		tlsConfig := client.TLSClientConfig()
+		if tlsConfig == nil {
+			tlsConfig = &tls.Config{}
+		} else {
+			tlsConfig = tlsConfig.Clone()
+		}
+		tlsConfig.InsecureSkipVerify = true
+		client.SetTLSClientConfig(tlsConfig)
+	})
 }
 
 // WithHTTPClient replaces the underlying net/http client.

@@ -86,6 +86,25 @@ from explicit `false`, `0`, or empty strings. Treat credentials and API tokens
 as secrets: some create operations return a token that must be stored securely
 and never written to logs.
 
+## TLS certificate verification
+
+HTTPS certificate and hostname verification are enabled by default. For local
+development against a trusted server with a self-signed certificate, opt out
+explicitly:
+
+```go
+client := kkrepo.NewClient(
+    baseURL,
+    kkrepo.WithBasicAuth(username, password),
+    kkrepo.WithInsecureSkipVerify(),
+)
+```
+
+This disables certificate and hostname verification and makes connections
+vulnerable to man-in-the-middle attacks. Do not use it in production; prefer
+configuring a trusted CA. If you provide a custom HTTP transport, configure its
+TLS settings directly when that transport does not expose a TLS configuration.
+
 ## Errors and response bodies
 
 Requests accept a `context.Context`. Non-success HTTP responses are returned as

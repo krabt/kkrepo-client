@@ -57,6 +57,13 @@ func WithBasicAuth(username, password string) Option {
 	return client.WithBasicAuth(username, password)
 }
 
+// WithInsecureSkipVerify disables TLS certificate verification.
+// Use only in trusted development environments; it is vulnerable to
+// man-in-the-middle attacks.
+func WithInsecureSkipVerify() Option {
+	return client.WithInsecureSkipVerify()
+}
+
 // WithHTTPClient replaces the underlying net/http client.
 func WithHTTPClient(httpClient *http.Client) Option {
 	return client.WithHTTPClient(httpClient)

@@ -2,11 +2,40 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"os"
 	"testing"
+
+	"resty.dev/v3"
 )
+
+func TestWithInsecureSkipVerifyPreservesTLSSettings(t *testing.T) {
+	restyClient := resty.New()
+	originalConfig := &tls.Config{ServerName: "registry.example"}
+	restyClient.SetTLSClientConfig(originalConfig)
+
+	options := clientOptions{}
+	WithInsecureSkipVerify()(&options)
+	for _, configure := range options.restyOptions {
+		configure(restyClient)
+	}
+
+	got := restyClient.TLSClientConfig()
+	if got == nil {
+		t.Fatal("expected TLS client config")
+	}
+	if !got.InsecureSkipVerify {
+		t.Fatal("expected certificate verification to be disabled")
+	}
+	if got.ServerName != originalConfig.ServerName {
+		t.Fatalf("ServerName = %q, want %q", got.ServerName, originalConfig.ServerName)
+	}
+	if originalConfig.InsecureSkipVerify {
+		t.Fatal("expected original TLS config to remain unchanged")
+	}
+}
 
 func TestClientListsBlobStoresFromConfiguredServer(t *testing.T) {
 	baseURL := os.Getenv("KKREPO_URL")

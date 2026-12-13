@@ -150,6 +150,7 @@ func NewClient(c *client.Client) *Client {
 ## 认证与配置
 
 - 通过 `kkrepo.WithBasicAuth` 配置管理员凭据；自定义 Resty 设置通过 `kkrepo.WithRestyOption`。
+- 默认保持 HTTPS 证书校验；`kkrepo.WithInsecureSkipVerify` 仅用于可信开发环境，不得作为生产环境配置。
 - URL、用户名和密码从环境变量或安全配置中读取，不得写入源码、测试夹具、示例或日志。
 - 人工联调及集成测试使用 `KKREPO_URL`、`KKREPO_ADMIN`、`KKREPO_PASSWORD`。凭据缺失时，集成测试跳过；只设置了部分变量时，测试应明确失败。
 - 错误信息和成功输出不得包含认证头、密码或 API token。
