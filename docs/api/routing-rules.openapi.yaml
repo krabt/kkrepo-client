@@ -1,0 +1,257 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Routing Rules API
+  version: 1.6.0
+  description: |
+    Nexus-compatible routing-rule management endpoints and kkRepo preview and
+    repository-usage helpers. All operations require authentication and the
+    `nexus:*` administrative permission.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Routing rules
+    description: Routing-rule configuration and administration
+paths:
+  /service/rest/v1/routing-rules:
+    get:
+      tags: [Routing rules]
+      operationId: listRoutingRules
+      summary: List routing rules
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Routing-rule configurations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoutingRuleConfiguration'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Routing rules]
+      operationId: createRoutingRule
+      summary: Create a routing rule
+      description: Duplicate rule names and invalid configurations return 400.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutingRuleConfiguration'
+      responses:
+        '204':
+          description: Routing rule created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/routing-rules/{name}:
+    parameters:
+      - $ref: '#/components/parameters/routingRuleName'
+    get:
+      tags: [Routing rules]
+      operationId: getRoutingRule
+      summary: Get a routing rule
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Routing-rule configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRuleConfiguration'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Routing rules]
+      operationId: updateRoutingRule
+      summary: Replace a routing rule
+      description: The path selects the existing rule; the body supplies its new full configuration and may rename it.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutingRuleConfiguration'
+      responses:
+        '204':
+          description: Routing rule updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    delete:
+      tags: [Routing rules]
+      operationId: deleteRoutingRule
+      summary: Delete a routing rule
+      description: Deletion returns 400 when the rule is still assigned to one or more repositories.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Routing rule deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/routing-rules/{name}/repositories:
+    parameters:
+      - $ref: '#/components/parameters/routingRuleName'
+    get:
+      tags: [Routing rules]
+      operationId: listRepositoriesUsingRoutingRule
+      summary: List repositories assigned to a routing rule
+      description: Returns repository names. A missing routing rule returns 404.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Repository names using this rule
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/routing-rules/preview:
+    post:
+      tags: [Routing rules]
+      operationId: previewRoutingRule
+      summary: Test routing-rule expressions against a path
+      description: |
+        Tests the supplied expressions against the supplied repository-relative
+        path. The path must begin with `/`. Expressions use Java regular
+        expression syntax and match the entire supplied path. `matchingExpressions`
+        contains every matcher that matched.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutingRulePreview'
+      responses:
+        '200':
+          description: Preview result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingRulePreviewResult'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication for an authorized kkRepo account.
+  parameters:
+    routingRuleName:
+      name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 200
+        pattern: '^[a-zA-Z0-9-][a-zA-Z0-9_.-]*$'
+  responses:
+    unauthorized:
+      description: Authentication is required.
+    forbidden:
+      description: Authenticated caller lacks the `nexus:*` administrative permission.
+    notFound:
+      description: Routing rule not found.
+    badRequest:
+      description: Invalid configuration, duplicate name, invalid matcher, or rule still in use.
+  schemas:
+    RoutingRuleConfiguration:
+      type: object
+      required: [name, description, mode, matchers]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          pattern: '^[a-zA-Z0-9-][a-zA-Z0-9_.-]*$'
+        description:
+          type: string
+          maxLength: 1024
+        mode:
+          $ref: '#/components/schemas/RoutingRuleMode'
+        matchers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            description: Java regular expression.
+    RoutingRuleMode:
+      type: string
+      enum: [ALLOW, BLOCK]
+    RoutingRulePreview:
+      type: object
+      required: [mode, matchers, path]
+      properties:
+        mode:
+          $ref: '#/components/schemas/RoutingRuleMode'
+        matchers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            description: Java regular expression.
+        path:
+          type: string
+          minLength: 1
+          pattern: '^/'
+          description: Repository-relative path to evaluate.
+    RoutingRulePreviewResult:
+      type: object
+      required: [allowed, matchingExpressions]
+      properties:
+        allowed:
+          type: boolean
+        matchingExpressions:
+          type: array
+          items:
+            type: string

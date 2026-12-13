@@ -1,0 +1,1528 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Cleanup Management API
+  version: 1.6.0
+  description: |
+    Administrative API for cleanup capabilities, policies, schedules, runs,
+    run decisions, and durable cleanup protections. Every operation requires
+    authentication and the `nexus:*` administrative permission.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Capabilities
+  - name: Policies
+  - name: Runs
+  - name: Protections
+paths:
+  /internal/cleanup/capabilities:
+    get:
+      tags: [Capabilities]
+      operationId: listCleanupCapabilities
+      summary: List cleanup capabilities by repository format
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Supported cleanup operations and criteria by format
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CleanupFormatCapability'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/cleanup/policies:
+    get:
+      tags: [Policies]
+      operationId: listCleanupPolicies
+      summary: List cleanup policies
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Return policies after this ID; negative values are treated as zero.
+          schema:
+            type: integer
+            format: int64
+            default: 0
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          description: Page size is clamped to 1–100.
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 100
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Policy page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupPolicyPage'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Policies]
+      operationId: createCleanupPolicy
+      summary: Create a cleanup policy
+      description: |
+        The policy is created paused. `scanLimitPerRepository` defaults to 1000
+        and `deleteLimitPerRepository` defaults to 100. A schedule supplied here
+        is saved disabled; enable it after reviewing a Try Run.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCleanupPolicyRequest'
+      responses:
+        '201':
+          description: Created policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupPolicyView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/duplicateConflict'
+
+  /internal/cleanup/policies/{policyId}:
+    parameters:
+      - $ref: '#/components/parameters/policyId'
+    get:
+      tags: [Policies]
+      operationId: getCleanupPolicy
+      summary: Get a cleanup policy
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Policy, targets, schedule, and format capability
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupPolicyView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Policies]
+      operationId: updateCleanupPolicy
+      summary: Replace a cleanup policy configuration
+      description: |
+        Requires the current `revision`. This is a full configuration update:
+        omitted `schedule` removes the saved schedule, and omitted limit fields
+        use their defaults. A material cleanup configuration change pauses the
+        policy and increments its revision.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCleanupPolicyRequest'
+      responses:
+        '200':
+          description: Updated policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupPolicyView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/policyWriteConflict'
+    delete:
+      tags: [Policies]
+      operationId: deleteCleanupPolicy
+      summary: Delete a cleanup policy
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          description: Expected current policy revision.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Policy deleted
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/policyRevisionConflict'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/schedules/preview:
+    post:
+      tags: [Policies]
+      operationId: previewCleanupSchedule
+      summary: Validate a schedule and preview upcoming run times
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleanupScheduleCommand'
+      responses:
+        '200':
+          description: Validated schedule and upcoming fire times
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupSchedulePreview'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+  /internal/cleanup/policies/{policyId}/runs:
+    parameters:
+      - $ref: '#/components/parameters/policyId'
+    post:
+      tags: [Runs]
+      operationId: startCleanupRun
+      summary: Start a manual Try Run or cleanup execution
+      description: |
+        `expectedPolicyRevision` is required. `TRY_RUN` requires
+        `scanLimitPerRepository`; the effective value is capped by the saved
+        policy limit. `EXECUTE` always uses the policy's saved scan and delete
+        limits.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CleanupRunCommand'
+      responses:
+        '202':
+          description: Run accepted and persisted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRunView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/policyRevisionConflict'
+
+  /internal/cleanup/runs:
+    get:
+      tags: [Runs]
+      operationId: listCleanupRuns
+      summary: List cleanup runs
+      parameters:
+        - name: policyId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: before
+          in: query
+          required: false
+          description: Return runs before this ID; negative values are treated as zero.
+          schema:
+            type: integer
+            format: int64
+            default: 0
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          description: Page size is clamped to 1–100.
+          schema:
+            type: integer
+            default: 10
+            minimum: 1
+            maximum: 100
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Run page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRunPage'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/cleanup/runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/runId'
+    get:
+      tags: [Runs]
+      operationId: getCleanupRun
+      summary: Get a run and per-repository progress
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Run and repository progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRunView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/runs/{runId}/summary:
+    parameters:
+      - $ref: '#/components/parameters/runId'
+    get:
+      tags: [Runs]
+      operationId: getCleanupRunSummary
+      summary: Get the persisted run summary
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Run summary snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRun'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/runs/{runId}/details:
+    parameters:
+      - $ref: '#/components/parameters/runId'
+    get:
+      tags: [Runs]
+      operationId: getCleanupRunDetails
+      summary: Get run details and a bounded set of decisions per repository
+      parameters:
+        - name: itemsPerRepository
+          in: query
+          required: false
+          description: Number of decision items returned per repository, clamped to 1–200.
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Run, repository progress, and bounded decision items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRunDetailView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/runs/{runId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/runId'
+    post:
+      tags: [Runs]
+      operationId: cancelCleanupRun
+      summary: Request cancellation of a non-terminal run
+      description: Cancellation is cooperative; already committed deletions are not rolled back.
+      security:
+        - basicAuth: []
+      responses:
+        '202':
+          description: Cancellation requested; returns the updated run and repository progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupRunView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/runs/{runId}/repositories/{runRepositoryId}/items:
+    parameters:
+      - $ref: '#/components/parameters/runId'
+      - name: runRepositoryId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [Runs]
+      operationId: listCleanupRunItems
+      summary: List decision items for a run repository
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Return items after this ID; negative values are treated as zero.
+          schema:
+            type: integer
+            format: int64
+            default: 0
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          description: Page size is clamped to 1–200.
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Persisted decisions for the selected run repository
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CleanupRunItem'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/cleanup/protections:
+    get:
+      tags: [Protections]
+      operationId: listCleanupProtections
+      summary: List durable cleanup protections
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Return protections after this ID; negative values are treated as zero.
+          schema:
+            type: integer
+            format: int64
+            default: 0
+            minimum: 0
+        - name: limit
+          in: query
+          required: false
+          description: Page size is clamped to 1–200.
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+        - name: activeOnly
+          in: query
+          required: false
+          description: When true, includes only enabled, unexpired protections whose freshness window has not elapsed.
+          schema:
+            type: boolean
+            default: false
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Protections in ascending ID order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CleanupProtectionView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Protections]
+      operationId: createCleanupProtection
+      summary: Create a cleanup protection
+      description: |
+        GLOBAL protects all cleanup subjects; REPOSITORY protects a repository;
+        SUBJECT protects one repository subject. EXTERNAL protections require
+        `externalId` and a future `freshUntil`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCleanupProtectionRequest'
+      responses:
+        '201':
+          description: Created protection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupProtectionView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/duplicateConflict'
+
+  /internal/cleanup/protections/{protectionId}:
+    parameters:
+      - $ref: '#/components/parameters/protectionId'
+    get:
+      tags: [Protections]
+      operationId: getCleanupProtection
+      summary: Get a cleanup protection
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Protection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupProtectionView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Protections]
+      operationId: updateCleanupProtection
+      summary: Replace a cleanup protection
+      description: Requires the current `expectedUpdatedAt` value to prevent lost updates.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCleanupProtectionRequest'
+      responses:
+        '200':
+          description: Updated protection
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupProtectionView'
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/protectionWriteConflict'
+    delete:
+      tags: [Protections]
+      operationId: deleteCleanupProtection
+      summary: Delete a cleanup protection
+      parameters:
+        - name: updatedAt
+          in: query
+          required: true
+          description: Expected current `updatedAt` value.
+          schema:
+            type: string
+            format: date-time
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Protection deleted
+        '400':
+          $ref: '#/components/responses/validationError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/protectionConflict'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication for an authorized kkRepo account.
+  parameters:
+    policyId:
+      name: policyId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    runId:
+      name: runId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    protectionId:
+      name: protectionId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  responses:
+    unauthorized:
+      description: Authentication is required.
+    forbidden:
+      description: Authenticated caller lacks the `nexus:*` administrative permission.
+    notFound:
+      description: Cleanup policy, run, run repository, or protection not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CleanupError'
+    validationError:
+      description: Invalid cleanup configuration or operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CleanupError'
+    duplicateConflict:
+      description: A duplicate-key constraint was violated.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CleanupError'
+    policyRevisionConflict:
+      description: Policy revision has changed since it was read.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CleanupPolicyRevisionConflict'
+    protectionConflict:
+      description: Protection was updated after the supplied concurrency token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CleanupProtectionConflict'
+    policyWriteConflict:
+      description: Duplicate policy name or optimistic policy revision conflict.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/CleanupError'
+              - $ref: '#/components/schemas/CleanupPolicyRevisionConflict'
+    protectionWriteConflict:
+      description: Duplicate key or optimistic protection update conflict.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/CleanupError'
+              - $ref: '#/components/schemas/CleanupProtectionConflict'
+  schemas:
+    CleanupError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - CLEANUP_VALIDATION_FAILED
+            - CLEANUP_NOT_FOUND
+            - CLEANUP_POLICY_CONFLICT
+        message:
+          type: string
+    CleanupPolicyRevisionConflict:
+      type: object
+      required: [code, message, policyId, currentRevision]
+      properties:
+        code:
+          type: string
+          const: CLEANUP_POLICY_REVISION_CONFLICT
+        message:
+          type: string
+        policyId:
+          type: integer
+          format: int64
+        currentRevision:
+          type: integer
+          format: int64
+    CleanupProtectionConflict:
+      type: object
+      required: [code, message, protectionId, currentUpdatedAt]
+      properties:
+        code:
+          type: string
+          const: CLEANUP_PROTECTION_CONFLICT
+        message:
+          type: string
+        protectionId:
+          type: integer
+          format: int64
+        currentUpdatedAt:
+          type: string
+          format: date-time
+    RepositoryFormat:
+      type: string
+      enum:
+        - maven2
+        - npm
+        - ohpm
+        - pypi
+        - cargo
+        - pub
+        - composer
+        - go
+        - helm
+        - docker
+        - nuget
+        - rubygems
+        - yum
+        - terraform
+        - swift
+        - ansiblegalaxy
+        - conda
+        - conan
+        - apt
+        - alpine
+        - r
+        - huggingface
+        - gitlfs
+        - raw
+    RepositoryType:
+      type: string
+      enum: [HOSTED, PROXY, GROUP]
+    CleanupFormatCapability:
+      type: object
+      required:
+        - format
+        - tryRunSupported
+        - retainCountSupported
+        - lastDownloadedSupported
+        - executeSupported
+        - releaseTypeSupported
+      properties:
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        tryRunSupported:
+          type: boolean
+        retainCountSupported:
+          type: boolean
+        lastDownloadedSupported:
+          type: boolean
+        executeSupported:
+          type: boolean
+        releaseTypeSupported:
+          type: boolean
+    CreateCleanupPolicyRequest:
+      allOf:
+        - $ref: '#/components/schemas/CleanupPolicyRequest'
+    UpdateCleanupPolicyRequest:
+      allOf:
+        - $ref: '#/components/schemas/CleanupPolicyRequest'
+        - type: object
+          required: [revision]
+          properties:
+            revision:
+              type: integer
+              format: int64
+              minimum: 1
+    CleanupPolicyRequest:
+      type: object
+      required: [name, format, criteria, repositoryIds]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+          description: Must have execution support in GET /internal/cleanup/capabilities.
+        notes:
+          type: [string, 'null']
+          maxLength: 2048
+        criteria:
+          $ref: '#/components/schemas/CleanupCriteria'
+        repositoryIds:
+          type: array
+          minItems: 1
+          description: Up to 100 distinct repositories of the selected format; duplicate IDs are deduplicated.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+        scanLimitPerRepository:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          default: 1000
+        deleteLimitPerRepository:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 100
+        schedule:
+          anyOf:
+            - $ref: '#/components/schemas/CleanupScheduleCommand'
+            - type: 'null'
+    CleanupCriteria:
+      oneOf:
+        - $ref: '#/components/schemas/StandardCleanupCriteria'
+        - $ref: '#/components/schemas/ScopedCleanupCriteria'
+        - $ref: '#/components/schemas/MavenSnapshotCleanupCriteria'
+      description: |
+        At least one of publishedOlderThanDays, lastDownloadedOlderThanDays, or
+        retainCount must be present. Pattern fields only narrow the scope.
+        Criteria availability depends on the selected format and the capability
+        response. Maven snapshot criteria are limited to Maven hosted targets.
+    StandardCleanupCriteria:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [publishedOlderThanDays]
+        - required: [lastDownloadedOlderThanDays]
+        - required: [retainCount]
+      properties:
+        pattern:
+          type: string
+          minLength: 1
+          maxLength: 512
+        patternType:
+          type: string
+          enum: [GLOB, REGEX]
+          default: GLOB
+          description: Only valid when pattern is supplied.
+        publishedOlderThanDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+        lastDownloadedOlderThanDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+        retainCount:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        releaseType:
+          type: string
+          enum: [RELEASE, PRERELEASE]
+        tagPattern:
+          type: string
+          description: Docker tag glob; supports `*` and `?`.
+        protectedTagPattern:
+          type: string
+          description: Docker tag glob whose matching tags protect their image manifest.
+    ScopedCleanupCriteria:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      anyOf:
+        - required: [publishedOlderThanDays]
+        - required: [lastDownloadedOlderThanDays]
+        - required: [retainCount]
+      properties:
+        mode:
+          type: string
+          enum: [COMPONENT, SCOPED_COMPONENT]
+        pattern:
+          type: string
+          minLength: 1
+          maxLength: 512
+        patternType:
+          type: string
+          enum: [GLOB, REGEX]
+          default: GLOB
+          description: Only valid when pattern is supplied.
+        publishedOlderThanDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+        lastDownloadedOlderThanDays:
+          type: integer
+          minimum: 0
+          maximum: 36500
+        retainCount:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        releaseType:
+          type: string
+          enum: [RELEASE, PRERELEASE]
+        tagPattern:
+          type: string
+          description: Docker tag glob; supports `*` and `?`.
+        protectedTagPattern:
+          type: string
+          description: Docker tag glob whose matching tags protect their image manifest.
+    MavenSnapshotCleanupCriteria:
+      type: object
+      additionalProperties: false
+      required: [mode, snapshot]
+      properties:
+        mode:
+          type: string
+          const: MAVEN_SNAPSHOT_BUILDS
+        snapshot:
+          type: object
+          additionalProperties: false
+          required: [retainCount]
+          properties:
+            pattern:
+              type: string
+              minLength: 1
+              maxLength: 512
+            patternType:
+              type: string
+              enum: [GLOB, REGEX]
+              default: GLOB
+            publishedOlderThanDays:
+              type: integer
+              minimum: 0
+              maximum: 36500
+            lastDownloadedOlderThanDays:
+              type: integer
+              minimum: 0
+              maximum: 36500
+            retainCount:
+              type: integer
+              minimum: 1
+              maximum: 10000
+    CleanupScheduleCommand:
+      type: object
+      required: [cronExpression, timeZone]
+      properties:
+        cronExpression:
+          type: string
+          maxLength: 120
+          description: Valid Quartz Cron expression.
+        timeZone:
+          type: string
+          description: Valid IANA time-zone identifier.
+        enabled:
+          type: boolean
+          default: false
+    CleanupSchedule:
+      type: object
+      required: [policyId, cronExpression, timeZone, enabled, createdAt, updatedAt]
+      properties:
+        policyId:
+          type: integer
+          format: int64
+        cronExpression:
+          type: string
+        timeZone:
+          type: string
+        enabled:
+          type: boolean
+        nextRunAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CleanupSchedulePreview:
+      type: object
+      required: [cronExpression, timeZone, evaluatedAt, nextRuns]
+      properties:
+        cronExpression:
+          type: string
+        timeZone:
+          type: string
+        evaluatedAt:
+          type: string
+          format: date-time
+        nextRuns:
+          type: array
+          items:
+            type: string
+            format: date-time
+    CleanupPolicy:
+      type: object
+      required:
+        - id
+        - name
+        - format
+        - criteria
+        - revision
+        - state
+        - scanLimitPerRepository
+        - deleteLimitPerRepository
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        notes:
+          type: [string, 'null']
+        criteria:
+          type: object
+          additionalProperties: true
+        revision:
+          type: integer
+          format: int64
+        state:
+          type: string
+          description: Current persisted state, commonly PAUSED or ACTIVE.
+        scanLimitPerRepository:
+          type: integer
+        deleteLimitPerRepository:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CleanupTargetRepository:
+      type: object
+      required: [id, name, format, type, online]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        type:
+          $ref: '#/components/schemas/RepositoryType'
+        online:
+          type: boolean
+    CleanupPolicyView:
+      type: object
+      required: [policy, repositories, capability]
+      properties:
+        policy:
+          $ref: '#/components/schemas/CleanupPolicy'
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleanupTargetRepository'
+        schedule:
+          anyOf:
+            - $ref: '#/components/schemas/CleanupSchedule'
+            - type: 'null'
+        capability:
+          $ref: '#/components/schemas/CleanupFormatCapability'
+    CleanupPolicyPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleanupPolicyView'
+        nextAfter:
+          type: [integer, 'null']
+          format: int64
+    CleanupRunCommand:
+      type: object
+      required: [mode, expectedPolicyRevision]
+      properties:
+        mode:
+          type: string
+          enum: [TRY_RUN, EXECUTE]
+        expectedPolicyRevision:
+          type: integer
+          format: int64
+          minimum: 1
+        scanLimitPerRepository:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Required for TRY_RUN; ignored for EXECUTE.
+    CleanupRunPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleanupRun'
+        nextBefore:
+          type: [integer, 'null']
+          format: int64
+    CleanupRun:
+      type: object
+      required:
+        - id
+        - policyId
+        - policyRevision
+        - mode
+        - triggerKind
+        - state
+        - cancelRequested
+        - scanLimitPerRepository
+        - deleteLimitPerRepository
+        - criteriaSnapshot
+        - repositorySnapshot
+        - scannedSubjects
+        - matchedSubjects
+        - wouldDeleteSubjects
+        - deletedSubjects
+        - failedSubjects
+        - truncatedRepositories
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        policyId:
+          type: integer
+          format: int64
+        policyRevision:
+          type: integer
+          format: int64
+        mode:
+          type: string
+          enum: [TRY_RUN, EXECUTE]
+        triggerKind:
+          type: string
+          enum: [MANUAL, SCHEDULED]
+        state:
+          type: string
+          enum:
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - SUCCEEDED_TRUNCATED
+            - PARTIAL_LIMIT_REACHED
+            - PARTIAL
+            - FAILED
+            - CANCELLED
+        cancelRequested:
+          type: boolean
+        requestedBy:
+          type: [string, 'null']
+        scheduledFor:
+          type: [string, 'null']
+          format: date-time
+        scanLimitPerRepository:
+          type: integer
+        deleteLimitPerRepository:
+          type: integer
+        criteriaSnapshot:
+          type: object
+          additionalProperties: true
+        repositorySnapshot:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        scannedSubjects:
+          type: integer
+          format: int64
+        matchedSubjects:
+          type: integer
+          format: int64
+        wouldDeleteSubjects:
+          type: integer
+          format: int64
+        deletedSubjects:
+          type: integer
+          format: int64
+        failedSubjects:
+          type: integer
+          format: int64
+        truncatedRepositories:
+          type: integer
+        errorSummary:
+          type: [string, 'null']
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        cancelledAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CleanupRunRepository:
+      type: object
+      required:
+        - id
+        - runId
+        - repositoryId
+        - repositoryName
+        - format
+        - repositoryType
+        - state
+        - attemptCount
+        - maxAttempts
+        - fencingToken
+        - scannedSubjects
+        - matchedSubjects
+        - wouldDeleteSubjects
+        - deletedSubjects
+        - failedSubjects
+        - truncated
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        runId:
+          type: integer
+          format: int64
+        repositoryId:
+          type: integer
+          format: int64
+        repositoryName:
+          type: string
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        repositoryType:
+          $ref: '#/components/schemas/RepositoryType'
+        state:
+          type: string
+        scanBudget:
+          type: [integer, 'null']
+        attemptCount:
+          type: integer
+        maxAttempts:
+          type: integer
+        nextAttemptAt:
+          type: [string, 'null']
+          format: date-time
+        leaseOwner:
+          type: [string, 'null']
+        leaseUntil:
+          type: [string, 'null']
+          format: date-time
+        lastHeartbeatAt:
+          type: [string, 'null']
+          format: date-time
+        fencingToken:
+          type: integer
+          format: int64
+        lastErrorCode:
+          type: [string, 'null']
+        scannedSubjects:
+          type: integer
+          format: int64
+        matchedSubjects:
+          type: integer
+          format: int64
+        wouldDeleteSubjects:
+          type: integer
+          format: int64
+        deletedSubjects:
+          type: integer
+          format: int64
+        failedSubjects:
+          type: integer
+          format: int64
+        truncated:
+          type: boolean
+        errorSummary:
+          type: [string, 'null']
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CleanupRunItem:
+      type: object
+      required:
+        - id
+        - runRepositoryId
+        - subjectKind
+        - subjectKey
+        - familyKey
+        - displayName
+        - assetCount
+        - estimatedBytes
+        - expectedUsageRevision
+        - evaluatedAt
+        - decision
+        - reason
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        runRepositoryId:
+          type: integer
+          format: int64
+        subjectKind:
+          type: string
+        subjectKey:
+          type: string
+        subjectKeyHash:
+          type: [string, 'null']
+          format: byte
+        familyKey:
+          type: string
+        displayName:
+          type: string
+        version:
+          type: [string, 'null']
+        deletePath:
+          type: [string, 'null']
+        lastDownloadedAt:
+          type: [string, 'null']
+          format: date-time
+        publishedAt:
+          type: [string, 'null']
+          format: date-time
+        assetCount:
+          type: integer
+        estimatedBytes:
+          type: integer
+          format: int64
+        expectedContentToken:
+          type: [string, 'null']
+        expectedUsageRevision:
+          type: integer
+          format: int64
+        protectionId:
+          type: [integer, 'null']
+          format: int64
+        evaluatedAt:
+          type: string
+          format: date-time
+        decision:
+          type: string
+          description: Cleanup decision such as WOULD_DELETE, DELETED, KEEP_PROTECTED, SKIPPED_STALE, or FAILED.
+        reason:
+          type: object
+          additionalProperties: true
+        errorSummary:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CleanupRunView:
+      type: object
+      required: [run, repositories]
+      properties:
+        run:
+          $ref: '#/components/schemas/CleanupRun'
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleanupRunRepository'
+    CleanupRunDetailView:
+      type: object
+      required: [run, repositories, itemsByRepository]
+      properties:
+        run:
+          $ref: '#/components/schemas/CleanupRun'
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/CleanupRunRepository'
+        itemsByRepository:
+          type: object
+          description: Map keyed by run-repository ID.
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/CleanupRunItem'
+    CreateCleanupProtectionRequest:
+      allOf:
+        - $ref: '#/components/schemas/CleanupProtectionCommand'
+    UpdateCleanupProtectionRequest:
+      allOf:
+        - $ref: '#/components/schemas/CleanupProtectionCommand'
+        - type: object
+          required: [expectedUpdatedAt]
+          properties:
+            expectedUpdatedAt:
+              type: string
+              format: date-time
+    CleanupProtectionCommand:
+      type: object
+      required: [scope, source, reason]
+      properties:
+        scope:
+          type: string
+          enum: [GLOBAL, REPOSITORY, SUBJECT]
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        subjectKind:
+          type: [string, 'null']
+          maxLength: 32
+        subjectKey:
+          type: [string, 'null']
+          maxLength: 2048
+        source:
+          type: string
+          enum: [MANUAL, EXTERNAL, LEGAL_HOLD, SECURITY_HOLD, SYSTEM]
+        externalId:
+          type: [string, 'null']
+          maxLength: 255
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        enabled:
+          type: boolean
+          default: true
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        freshUntil:
+          type: [string, 'null']
+          format: date-time
+        expectedUpdatedAt:
+          type: [string, 'null']
+          format: date-time
+      description: |
+        GLOBAL must omit repository and subject fields. REPOSITORY requires
+        repositoryId and must omit subject fields. SUBJECT requires repositoryId,
+        subjectKind, and subjectKey. EXTERNAL source requires externalId and
+        freshUntil; these fields are invalid for other sources.
+    CleanupProtectionView:
+      type: object
+      required:
+        - id
+        - scope
+        - source
+        - reason
+        - enabled
+        - createdBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        scope:
+          type: string
+          enum: [GLOBAL, REPOSITORY, SUBJECT]
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        subjectKind:
+          type: [string, 'null']
+        subjectKey:
+          type: [string, 'null']
+        source:
+          type: string
+          enum: [MANUAL, EXTERNAL, LEGAL_HOLD, SECURITY_HOLD, SYSTEM]
+        externalId:
+          type: [string, 'null']
+        reason:
+          type: string
+        enabled:
+          type: boolean
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        freshUntil:
+          type: [string, 'null']
+          format: date-time
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time

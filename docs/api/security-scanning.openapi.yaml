@@ -1,0 +1,2097 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Security Scanning Management API
+  version: 1.6.0
+  description: |
+    Administrative APIs for repository scanning, task/run/finding inspection,
+    policies, waivers, and CycloneDX SBOM downloads. Requests require
+    authentication. Read operations require `nexus:security-scanning:read`;
+    mutations require `nexus:security-scanning:update`, with dedicated waiver
+    create/delete permissions where applicable. Repository data remains scoped
+    by the caller's repository visibility and administrative permissions.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Overview
+  - name: Repositories
+  - name: Tasks and runs
+  - name: Findings
+  - name: Policies
+  - name: Waivers
+  - name: SBOM
+paths:
+  /internal/security/scanning/capability:
+    get:
+      tags: [Overview]
+      operationId: getSecurityScanningCapability
+      summary: Read scanning deployment capability
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Whether scanning is enabled for this deployment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deploymentEnabled]
+                properties:
+                  deploymentEnabled:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/summary:
+    get:
+      tags: [Overview]
+      operationId: getSecurityScanningSummary
+      summary: Read scanning overview
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Scanner state, deployment capability, and visible repository summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/repositories:
+    get:
+      tags: [Repositories]
+      operationId: listSecurityScanningRepositories
+      summary: List repositories with scanning status
+      description: Returns a cursor page scoped to repositories visible to the caller.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Repository page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/tasks:
+    get:
+      tags: [Tasks and runs]
+      operationId: listSecurityScanTasks
+      summary: List scanning tasks
+      description: |
+        Tasks are restricted to visible repositories. With ID sorting, use
+        `after`; completion sorting uses the opaque `cursor` instead. For
+        completion sorting, `sort` is `finished_at`, and direction is `asc` or
+        `desc`; ID sorting accepts `id` or an omitted sort value, supports only
+        ascending direction, and does not accept a cursor.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/TaskStatus'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [id, finished_at]
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Task page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/runs:
+    get:
+      tags: [Tasks and runs]
+      operationId: listSecurityScanRuns
+      summary: List scan runs
+      description: |
+        Runs are restricted to visible repositories. With ID sorting, use
+        `after`; completion sorting uses the opaque `cursor` instead. For
+        completion sorting, `sort` is `completed_at`, and direction is `asc` or
+        `desc`; ID sorting accepts `id` or an omitted sort value, supports only
+        ascending direction, and does not accept a cursor.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [id, completed_at]
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Scan run page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/findings:
+    get:
+      tags: [Findings]
+      operationId: listSecurityScanFindings
+      summary: List vulnerability findings
+      description: |
+        Finding results are scoped to visible repositories. `currentOnly` and
+        `hideWaived` default to false. Empty values for package/artifact key
+        fields select findings where that key part is absent; omitted values do
+        not filter.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: runId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: severity
+          in: query
+          schema:
+            $ref: '#/components/schemas/Severity'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+        - name: currentOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: hideWaived
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: packageName
+          in: query
+          schema:
+            type: string
+        - name: installedVersion
+          in: query
+          schema:
+            type: string
+        - name: artifactFormat
+          in: query
+          schema:
+            type: string
+        - name: artifactNamespace
+          in: query
+          schema:
+            type: string
+        - name: artifactName
+          in: query
+          schema:
+            type: string
+        - name: artifactVersion
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Finding page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/findings/groups:
+    get:
+      tags: [Findings]
+      operationId: listSecurityScanFindingGroups
+      summary: Group findings by package or artifact
+      description: |
+        `currentOnly` defaults to true. The returned `nextCursor` is opaque and
+        must be reused with the same grouping and filters.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: groupBy
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/FindingGroupBy'
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: severity
+          in: query
+          schema:
+            $ref: '#/components/schemas/Severity'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/cursor'
+        - $ref: '#/components/parameters/limit'
+        - name: currentOnly
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: hideWaived
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: packageName
+          in: query
+          schema:
+            type: string
+        - name: installedVersion
+          in: query
+          schema:
+            type: string
+        - name: artifactFormat
+          in: query
+          schema:
+            type: string
+        - name: artifactNamespace
+          in: query
+          schema:
+            type: string
+        - name: artifactName
+          in: query
+          schema:
+            type: string
+        - name: artifactVersion
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Finding-group page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingGroupPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/findings/{findingId}/artifacts:
+    get:
+      tags: [Findings]
+      operationId: listFindingArtifacts
+      summary: List artifacts associated with a finding
+      security:
+        - basicAuth: []
+      parameters:
+        - name: findingId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: afterRepositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            default: 0
+        - name: afterAssetId
+          in: query
+          schema:
+            type: integer
+            format: int64
+            default: 0
+        - $ref: '#/components/parameters/limit'
+        - name: currentOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Associated artifact page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingArtifactPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/findings/{findingId}/waiver-context:
+    get:
+      tags: [Waivers]
+      operationId: getFindingWaiverContext
+      summary: Read waiver context for a finding
+      security:
+        - basicAuth: []
+      parameters:
+        - name: findingId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: currentOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Finding and affected waiver targets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingWaiverContext'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/findings/{findingId}/waivers:
+    get:
+      tags: [Waivers]
+      operationId: listFindingWaivers
+      summary: Read waivers associated with a finding
+      security:
+        - basicAuth: []
+      parameters:
+        - name: findingId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: currentOnly
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Finding waiver details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindingWaiverDetail'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/assets/{assetId}:
+    get:
+      tags: [Findings]
+      operationId: getSecurityScanAsset
+      summary: Read asset scan state and candidate details
+      security:
+        - basicAuth: []
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Asset and its scan state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDetail'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/assets/{assetId}/rescan:
+    post:
+      tags: [Tasks and runs]
+      operationId: rescanSecurityAsset
+      summary: Queue a rescan for an asset
+      description: Requires repository administration for the asset's repository and scanning update permission.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Queued scan task
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [taskId]
+                properties:
+                  taskId:
+                    type: integer
+                    format: int64
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/tasks/{taskId}/retry:
+    post:
+      tags: [Tasks and runs]
+      operationId: retrySecurityScanTask
+      summary: Retry a failed or cancelled scan task
+      security:
+        - basicAuth: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Task queued for retry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskMutationResult'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/tasks/{taskId}/cancel:
+    post:
+      tags: [Tasks and runs]
+      operationId: cancelSecurityScanTask
+      summary: Cancel a non-terminal scan task
+      security:
+        - basicAuth: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Task cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskMutationResult'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/repositories/{repositoryId}/config:
+    parameters:
+      - name: repositoryId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [Repositories]
+      operationId: getRepositoryScanConfig
+      summary: Read repository scanning configuration
+      description: Requires repository visibility and scanning read permission.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Existing or default configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryScanConfig'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Repositories]
+      operationId: updateRepositoryScanConfig
+      summary: Update repository scanning configuration
+      description: Requires repository administration and `nexus:security-scanning:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryScanConfigCommand'
+      responses:
+        '200':
+          description: Saved configuration and revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryScanConfig'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/policies:
+    get:
+      tags: [Policies]
+      operationId: listSecurityScanPolicies
+      summary: List scan policy revisions
+      description: Requires global scanning read permission. Policies are immutable revisions; the response includes `latestRevision`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Policy revision page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Policies]
+      operationId: createSecurityScanPolicy
+      summary: Create a scan policy
+      description: Requires global scanning update permission. Policy names are unique and limited to 128 characters.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePolicyCommand'
+      responses:
+        '200':
+          description: Created first policy revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanPolicy'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/policies/options:
+    get:
+      tags: [Policies]
+      operationId: listSecurityScanPolicyOptions
+      summary: List available policies for repository configuration
+      security:
+        - basicAuth: []
+      parameters:
+        - name: assignedPolicyId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Policy options, including the assigned policy when applicable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanPolicyPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/scanning/policies/{policyId}:
+    parameters:
+      - name: policyId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    put:
+      tags: [Policies]
+      operationId: reviseSecurityScanPolicy
+      summary: Create a new policy revision
+      description: |
+        Requires global scanning update permission. The policy name cannot
+        change. A successful revision receives a new policy ID and moves
+        repository configurations pinned to the prior revision. A concurrent
+        revision change returns 409.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyCommand'
+      responses:
+        '200':
+          description: New immutable policy revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanPolicy'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+    delete:
+      tags: [Policies]
+      operationId: deleteSecurityScanPolicy
+      summary: Delete all revisions of an unused policy
+      description: Requires global scanning update permission. Policies referenced by repositories or waivers cannot be deleted.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Policy and its revisions deleted
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/waivers:
+    get:
+      tags: [Waivers]
+      operationId: listSecurityScanWaivers
+      summary: List waivers
+      description: Results are limited to waivers in repositories visible to the caller.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Waiver page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaiverPage'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Waivers]
+      operationId: createSecurityScanWaiver
+      summary: Create a finding, asset, repository, or global waiver
+      description: |
+        Requires `nexus:security-scanning-waivers:create`. Global waivers also
+        require global scanning update permission; repository-scoped waivers
+        require repository administration. Supply a finding, advisory selector,
+        or package selector. Asset and finding waivers require repository
+        context. An optional expiration must be in the future.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WaiverCommand'
+      responses:
+        '200':
+          description: Created waiver
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanWaiver'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/waivers/package-context:
+    get:
+      tags: [Waivers]
+      operationId: getPackageWaiverContext
+      summary: Preview package waiver scope
+      description: |
+        Requires `nexus:security-scanning-waivers:create`. The preview lists
+        package URLs and existing waivers that a package waiver would affect.
+        Set `allRepositories=true` to request global scope; otherwise an
+        explicit administered repository can be selected or the first
+        administered repository containing the package is used.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: packageName
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: installedVersion
+          in: query
+          schema:
+            type: string
+        - name: repositoryId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: allRepositories
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Package waiver preview
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageWaiverContext'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/security/scanning/waivers/package:
+    post:
+      tags: [Waivers]
+      operationId: createPackageSecurityScanWaiver
+      summary: Create or replace waivers for a package version
+      description: |
+        Requires `nexus:security-scanning-waivers:create`. To confirm the
+        reviewed scope, include the exact `packageUrls` and `replaceWaiverIds`
+        returned by the preview. If supplied, changed package URLs or waiver
+        IDs cause a 409 response. Omitting either field skips that confirmation
+        check. At most 20 package URLs can be waived in one request.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackageWaiverCommand'
+      responses:
+        '200':
+          description: Created waivers and any replaced waivers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageWaiverResult'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/waivers/{waiverId}:
+    delete:
+      tags: [Waivers]
+      operationId: deleteSecurityScanWaiver
+      summary: Delete a waiver
+      description: Requires `nexus:security-scanning-waivers:delete` and applicable repository administration or global update permission.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: waiverId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '204':
+          description: Waiver deleted
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /internal/security/scanning/sboms/{sbomId}:
+    get:
+      tags: [SBOM]
+      operationId: downloadSecurityScanSbom
+      summary: Download a CycloneDX SBOM
+      description: Requires visibility to at least one repository associated with the SBOM. The response is not cached.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: sbomId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: CycloneDX JSON document
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="kkrepo-sbom-123.cdx.json"
+            X-Content-Type-Options:
+              schema:
+                type: string
+              example: nosniff
+          content:
+            application/vnd.cyclonedx+json:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: SBOM document is temporarily unavailable.
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication; signed-in browser sessions are also accepted.
+  parameters:
+    after:
+      name: after
+      in: query
+      description: ID cursor for ordinary pagination; not used with completion-time sorting.
+      schema:
+        type: integer
+        format: int64
+        default: 0
+    limit:
+      name: limit
+      in: query
+      description: Defaults to 25; values are capped at 200. Values less than or equal to zero use the service fallback of 50.
+      schema:
+        type: integer
+        default: 25
+        maximum: 200
+    cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor returned by the preceding page. Completion cursors are bound to sort field and direction.
+      schema:
+        type: string
+  responses:
+    unauthorized:
+      description: Authentication is required.
+    forbidden:
+      description: Caller lacks permission or repository visibility.
+    badRequest:
+      description: Invalid query, request body, or state transition.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    notFound:
+      description: Resource not found or not visible to the caller.
+    conflict:
+      description: Request conflicts with current state or a concurrent change.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    CursorPageBase:
+      type: object
+      properties:
+        nextAfter:
+          type: [integer, 'null']
+          format: int64
+        nextCursor:
+          type: [string, 'null']
+    RepositoryPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/RepositoryView'
+    TaskPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/TaskView'
+    RunPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/RunView'
+    FindingPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FindingView'
+    FindingGroupPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FindingGroupView'
+    PolicyPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/PolicyView'
+    ScanPolicyPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ScanPolicy'
+    WaiverPage:
+      allOf:
+        - $ref: '#/components/schemas/CursorPageBase'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/WaiverView'
+    Overview:
+      type: object
+      properties:
+        deploymentEnabled:
+          type: boolean
+        scanner:
+          oneOf:
+            - $ref: '#/components/schemas/ScannerSnapshot'
+            - type: 'null'
+        matchingScanner:
+          oneOf:
+            - $ref: '#/components/schemas/ScannerSnapshot'
+            - type: 'null'
+        scannerStatus:
+          $ref: '#/components/schemas/ScannerStatus'
+        summary:
+          $ref: '#/components/schemas/ScanSummary'
+        visibleRepositories:
+          type: integer
+    ScannerStatus:
+      type: object
+      properties:
+        ready:
+          type: boolean
+        reasonCode:
+          type: [string, 'null']
+          enum:
+            - READY
+            - DEPLOYMENT_DISABLED
+            - SNAPSHOT_UNAVAILABLE
+            - SCANNER_NOT_READY
+            - SCANNER_OBSERVATION_STALE
+            - DATABASE_AGE_UNKNOWN
+            - DATABASE_STALE
+            - null
+    ScannerSnapshot:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        adapterName:
+          type: [string, 'null']
+        adapterApiVersion:
+          type: [string, 'null']
+        engineName:
+          type: [string, 'null']
+        engineVersion:
+          type: [string, 'null']
+        vulnerabilityDatabaseRevision:
+          type: [string, 'null']
+        vulnerabilityDatabaseUpdatedAt:
+          type: [string, 'null']
+          format: date-time
+        capabilityDigest:
+          type: [string, 'null']
+        snapshotFingerprint:
+          type: [string, 'null']
+        observedAt:
+          type: [string, 'null']
+          format: date-time
+        ready:
+          type: boolean
+        details:
+          type: object
+          additionalProperties: true
+    ScanSummary:
+      type: object
+      properties:
+        candidateBacklog:
+          type: integer
+          format: int64
+        pendingTasks:
+          type: integer
+          format: int64
+        runningTasks:
+          type: integer
+          format: int64
+        failedTasks:
+          type: integer
+          format: int64
+        completeAssets:
+          type: integer
+          format: int64
+        partialAssets:
+          type: integer
+          format: int64
+        staleAssets:
+          type: integer
+          format: int64
+        blockedAssets:
+          type: integer
+          format: int64
+        criticalFindings:
+          type: integer
+          format: int64
+        highFindings:
+          type: integer
+          format: int64
+    RepositoryView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        format:
+          type: string
+        type:
+          type: string
+        profileName:
+          type: [string, 'null']
+        policyName:
+          type: [string, 'null']
+        config:
+          $ref: '#/components/schemas/RepositoryScanConfig'
+        resultValidity:
+          $ref: '#/components/schemas/ScanResultValidity'
+        policyEnabled:
+          type: boolean
+        canConfigure:
+          type: boolean
+    RepositoryScanConfig:
+      type: object
+      properties:
+        repositoryId:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        profileId:
+          type: integer
+          format: int64
+        scanHostedContent:
+          type: boolean
+        scanProxyContent:
+          type: boolean
+        enforcementMode:
+          $ref: '#/components/schemas/EnforcementMode'
+        pendingAction:
+          $ref: '#/components/schemas/PolicyAction'
+        failureAction:
+          $ref: '#/components/schemas/PolicyAction'
+        partialAction:
+          $ref: '#/components/schemas/PolicyAction'
+        maxResultAgeSeconds:
+          type: [integer, 'null']
+          format: int64
+        policyId:
+          type: [integer, 'null']
+          format: int64
+        configRevision:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RepositoryScanConfigCommand:
+      type: object
+      required: [profileId]
+      description: Omitted booleans default to false; omitted enforcement and action fields default to AUDIT and ALLOW, respectively.
+      properties:
+        enabled:
+          type: boolean
+        profileId:
+          type: integer
+          format: int64
+          minimum: 1
+        scanHostedContent:
+          type: boolean
+        scanProxyContent:
+          type: boolean
+        enforcementMode:
+          $ref: '#/components/schemas/EnforcementMode'
+        pendingAction:
+          $ref: '#/components/schemas/PolicyAction'
+        failureAction:
+          $ref: '#/components/schemas/PolicyAction'
+        partialAction:
+          $ref: '#/components/schemas/PolicyAction'
+        maxResultAgeSeconds:
+          type: [integer, 'null']
+          format: int64
+        policyId:
+          type: [integer, 'null']
+          format: int64
+    ScanResultValidity:
+      type: object
+      properties:
+        maxResultAgeSeconds:
+          type: [integer, 'null']
+          format: int64
+        source:
+          type: string
+          enum: [NO_EXPIRY, POLICY, REPOSITORY, BOTH]
+    TaskStatus:
+      type: string
+      enum: [PENDING, RUNNING, RETRY_WAIT, SUCCEEDED, FAILED, CANCELLED]
+    TaskView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        repositoryId:
+          type: integer
+          format: int64
+        repository:
+          type: string
+        assetId:
+          type: [integer, 'null']
+          format: int64
+        assetPath:
+          type: [string, 'null']
+        browsePath:
+          type: [string, 'null']
+        browseRepository:
+          type: [string, 'null']
+        subjectKind:
+          type: string
+        stage:
+          type: string
+        reason:
+          type: string
+        priority:
+          type: integer
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        nextAttemptAt:
+          type: [string, 'null']
+          format: date-time
+        claimedBy:
+          type: [string, 'null']
+        leaseUntil:
+          type: [string, 'null']
+          format: date-time
+        lastErrorCode:
+          type: [string, 'null']
+        lastErrorSummary:
+          type: [string, 'null']
+        requestedBy:
+          type: [string, 'null']
+        requestedAt:
+          type: [string, 'null']
+          format: date-time
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+        canManage:
+          type: boolean
+        canRescan:
+          type: boolean
+    TaskMutationResult:
+      type: object
+      properties:
+        taskId:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum: [PENDING, CANCELLED]
+    RunView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        taskId:
+          type: [integer, 'null']
+          format: int64
+        sbomId:
+          type: integer
+          format: int64
+        scannerSnapshotId:
+          type: integer
+          format: int64
+        status:
+          type: string
+        completeness:
+          type: string
+          enum: [COMPLETE, PARTIAL, UNKNOWN]
+        findingCount:
+          type: integer
+        fixableFindingCount:
+          type: integer
+        criticalCount:
+          type: integer
+        highCount:
+          type: integer
+        mediumCount:
+          type: integer
+        lowCount:
+          type: integer
+        unknownCount:
+          type: integer
+        maxSeverity:
+          $ref: '#/components/schemas/Severity'
+        completedAt:
+          type: [string, 'null']
+          format: date-time
+    Severity:
+      type: string
+      enum: [UNKNOWN, NEGLIGIBLE, LOW, MEDIUM, HIGH, CRITICAL]
+    FindingView:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        scanRunId:
+          type: integer
+          format: int64
+        repositories:
+          type: array
+          items:
+            type: string
+        affectedArtifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/FindingArtifactView'
+        affectedArtifactCount:
+          type: integer
+          format: int64
+        advisoryId:
+          type: [string, 'null']
+        aliases:
+          type: array
+          items:
+            type: string
+        dataSource:
+          type: [string, 'null']
+        packageUrl:
+          type: [string, 'null']
+        packageName:
+          type: [string, 'null']
+        installedVersion:
+          type: [string, 'null']
+        fixedVersions:
+          type: array
+          items:
+            type: string
+        severity:
+          $ref: '#/components/schemas/Severity'
+        severitySource:
+          type: [string, 'null']
+        cvssVector:
+          type: [string, 'null']
+        cvssScore:
+          type: [number, 'null']
+          format: double
+        title:
+          type: [string, 'null']
+        primaryUrl:
+          type: [string, 'null']
+          format: uri
+        locations:
+          type: array
+          items:
+            type: string
+        sourceStatus:
+          type: [string, 'null']
+        activeWaiverCount:
+          type: integer
+        expiredWaiverCount:
+          type: integer
+        waiverTargetCount:
+          type: integer
+        waivedTargetCount:
+          type: integer
+        canCreateWaiver:
+          type: boolean
+    FindingGroupBy:
+      type: string
+      enum: [PACKAGE, ARTIFACT, ARTIFACT_VERSION]
+    FindingGroupView:
+      type: object
+      properties:
+        packageName:
+          type: [string, 'null']
+        installedVersion:
+          type: [string, 'null']
+        artifactFormat:
+          type: [string, 'null']
+        artifactNamespace:
+          type: [string, 'null']
+        artifactName:
+          type: [string, 'null']
+        artifactVersion:
+          type: [string, 'null']
+        maxSeverity:
+          $ref: '#/components/schemas/Severity'
+        findingCount:
+          type: integer
+          format: int64
+        advisoryCount:
+          type: integer
+          format: int64
+        artifactCount:
+          type: integer
+          format: int64
+        criticalCount:
+          type: integer
+          format: int64
+        highCount:
+          type: integer
+          format: int64
+        mediumCount:
+          type: integer
+          format: int64
+        lowCount:
+          type: integer
+          format: int64
+        otherCount:
+          type: integer
+          format: int64
+    FindingArtifactPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FindingArtifactView'
+        nextRepositoryId:
+          type: [integer, 'null']
+          format: int64
+        nextAssetId:
+          type: [integer, 'null']
+          format: int64
+    FindingArtifactView:
+      type: object
+      properties:
+        repositoryId:
+          type: integer
+          format: int64
+        repository:
+          type: string
+        sourceRepositoryId:
+          type: integer
+          format: int64
+        sourceRepository:
+          type: string
+        assetId:
+          type: integer
+          format: int64
+        assetPath:
+          type: string
+        browsePath:
+          type: string
+    FindingWaiverContext:
+      type: object
+      properties:
+        findingId:
+          type: integer
+          format: int64
+        advisoryId:
+          type: [string, 'null']
+        packageUrl:
+          type: [string, 'null']
+        packageName:
+          type: [string, 'null']
+        installedVersion:
+          type: [string, 'null']
+        severity:
+          $ref: '#/components/schemas/Severity'
+        targetCount:
+          type: integer
+        waivedTargetCount:
+          type: integer
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/WaiverTarget'
+    FindingWaiverDetail:
+      type: object
+      properties:
+        findingId:
+          type: integer
+          format: int64
+        advisoryId:
+          type: [string, 'null']
+        packageName:
+          type: [string, 'null']
+        packageUrl:
+          type: [string, 'null']
+        activeWaiverCount:
+          type: integer
+        expiredWaiverCount:
+          type: integer
+        waivers:
+          type: array
+          items:
+            $ref: '#/components/schemas/WaiverView'
+    WaiverTarget:
+      type: object
+      properties:
+        repositoryId:
+          type: integer
+          format: int64
+        repository:
+          type: string
+        assetId:
+          type: integer
+          format: int64
+        assetPath:
+          type: string
+    AssetDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        repositoryId:
+          type: integer
+          format: int64
+        repository:
+          type: string
+        path:
+          type: string
+        format:
+          type: string
+        kind:
+          type: string
+        contentType:
+          type: [string, 'null']
+        size:
+          type: [integer, 'null']
+          format: int64
+        sha256:
+          type: [string, 'null']
+        candidate:
+          oneOf:
+            - $ref: '#/components/schemas/ScanCandidate'
+            - type: 'null'
+        states:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetSecurityState'
+    ScanCandidate:
+      type: object
+      properties:
+        assetId:
+          type: integer
+          format: int64
+        assetBlobId:
+          type: [integer, 'null']
+          format: int64
+        contentGeneration:
+          type: integer
+          format: int64
+        enqueuedGeneration:
+          type: integer
+          format: int64
+        changedAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+    AssetSecurityState:
+      type: object
+      properties:
+        assetId:
+          type: integer
+          format: int64
+        profileId:
+          type: integer
+          format: int64
+        contentGeneration:
+          type: integer
+          format: int64
+        subjectIdentityHash:
+          type: [string, 'null']
+          format: byte
+        latestScanRunId:
+          type: [integer, 'null']
+          format: int64
+        scanState:
+          type: string
+        scanCompleteness:
+          type: string
+          enum: [COMPLETE, PARTIAL, UNKNOWN]
+        inventoryComplete:
+          type: boolean
+        maxSeverity:
+          $ref: '#/components/schemas/Severity'
+        findingCounts:
+          type: object
+          additionalProperties:
+            type: integer
+        policyId:
+          type: [integer, 'null']
+          format: int64
+        policyRevision:
+          type: [integer, 'null']
+          format: int64
+        policyDecision:
+          type: string
+          enum: [ALLOW, BLOCK_PENDING, BLOCK_SCAN_FAILED, BLOCK_PARTIAL, BLOCK_VULNERABILITY]
+        policyReasonCode:
+          type: [string, 'null']
+        staleAt:
+          type: [string, 'null']
+          format: date-time
+        lastEvaluatedAt:
+          type: [string, 'null']
+          format: date-time
+        version:
+          type: integer
+          format: int64
+    ScanPolicy:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        name:
+          type: string
+        enabled:
+          type: boolean
+        blockSeverity:
+          $ref: '#/components/schemas/Severity'
+        onlyFixable:
+          type: boolean
+        blockUnknownSeverity:
+          type: boolean
+        requireCompleteInventory:
+          type: boolean
+        maxResultAgeSeconds:
+          type: [integer, 'null']
+          format: int64
+        requiredPlatforms:
+          type: array
+          items:
+            type: string
+        revision:
+          type: integer
+          format: int64
+        createdBy:
+          type: [string, 'null']
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+    PolicyView:
+      allOf:
+        - $ref: '#/components/schemas/ScanPolicy'
+        - type: object
+          properties:
+            latestRevision:
+              type: boolean
+    PolicyCommand:
+      type: object
+      description: Omitted booleans default to false, a missing blockSeverity defaults to CRITICAL, and missing requiredPlatforms defaults to an empty list. Revisions replace the prior configuration rather than applying a partial update.
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        enabled:
+          type: boolean
+        blockSeverity:
+          $ref: '#/components/schemas/Severity'
+        onlyFixable:
+          type: boolean
+        blockUnknownSeverity:
+          type: boolean
+        requireCompleteInventory:
+          type: boolean
+        maxResultAgeSeconds:
+          type: [integer, 'null']
+          format: int64
+        requiredPlatforms:
+          type: array
+          items:
+            type: string
+    CreatePolicyCommand:
+      allOf:
+        - $ref: '#/components/schemas/PolicyCommand'
+        - type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 128
+    EnforcementMode:
+      type: string
+      enum: [AUDIT, ENFORCE]
+    PolicyAction:
+      type: string
+      enum: [ALLOW, BLOCK]
+    WaiverScopeType:
+      type: string
+      enum: [FINDING, ASSET, REPOSITORY, GLOBAL]
+    WaiverCommand:
+      type: object
+      required: [reason]
+      properties:
+        scopeType:
+          type: [string, 'null']
+          description: Ignored; the server derives scope from findingId, assetId, and repositoryId.
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        assetId:
+          type: [integer, 'null']
+          format: int64
+        findingId:
+          type: [integer, 'null']
+          format: int64
+        advisorySelector:
+          type: [string, 'null']
+          maxLength: 255
+        packageSelector:
+          type: [string, 'null']
+          maxLength: 2048
+        selector:
+          type: object
+          additionalProperties: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        policyId:
+          type: [integer, 'null']
+          format: int64
+        policyRevision:
+          type: [integer, 'null']
+          format: int64
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Optional expiry instant; when supplied it must be in the future.
+    ScanWaiver:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        scopeType:
+          $ref: '#/components/schemas/WaiverScopeType'
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        assetId:
+          type: [integer, 'null']
+          format: int64
+        findingId:
+          type: [integer, 'null']
+          format: int64
+        advisorySelector:
+          type: [string, 'null']
+        packageSelector:
+          type: [string, 'null']
+        selector:
+          type: object
+          additionalProperties: true
+        reason:
+          type: string
+        policyId:
+          type: [integer, 'null']
+          format: int64
+        policyRevision:
+          type: [integer, 'null']
+          format: int64
+        createdBy:
+          type: [string, 'null']
+        approvedBy:
+          type: [string, 'null']
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+    WaiverView:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        active:
+          type: boolean
+        scopeType:
+          $ref: '#/components/schemas/WaiverScopeType'
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        repository:
+          type: [string, 'null']
+        assetId:
+          type: [integer, 'null']
+          format: int64
+        assetPath:
+          type: [string, 'null']
+        advisorySelector:
+          type: [string, 'null']
+        packageSelector:
+          type: [string, 'null']
+        exception:
+          type: [string, 'null']
+        reason:
+          type: string
+        policyId:
+          type: [integer, 'null']
+          format: int64
+        policyRevision:
+          type: [integer, 'null']
+          format: int64
+        createdBy:
+          type: [string, 'null']
+        approvedBy:
+          type: [string, 'null']
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        canDelete:
+          type: boolean
+    PackageWaiverCommand:
+      type: object
+      required: [packageName, reason]
+      properties:
+        packageName:
+          type: string
+          minLength: 1
+        installedVersion:
+          type: [string, 'null']
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        replaceWaiverIds:
+          description: Existing waiver IDs confirmed for replacement. If omitted, the server skips this confirmation check.
+          type: array
+          items:
+            type: integer
+            format: int64
+        packageUrls:
+          description: Package URLs confirmed for waiver. If omitted, the server skips this confirmation check.
+          type: array
+          maxItems: 20
+          items:
+            type: string
+    PackageWaiverRepository:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    PackageWaiverContext:
+      type: object
+      properties:
+        packageName:
+          type: string
+        installedVersion:
+          type: [string, 'null']
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/PackageWaiverRepository'
+        canWaiveGlobally:
+          type: boolean
+        repositoryId:
+          type: [integer, 'null']
+          format: int64
+        packageUrls:
+          type: array
+          items:
+            type: string
+        missingPackageUrl:
+          type: boolean
+        replacedWaivers:
+          type: array
+          items:
+            $ref: '#/components/schemas/WaiverView'
+    PackageWaiverResult:
+      type: object
+      properties:
+        created:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScanWaiver'
+        replaced:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScanWaiver'

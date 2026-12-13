@@ -1,0 +1,3153 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Security Management API
+  version: 1.6.0
+  description: |
+    Security administration and authentication endpoints for users, roles,
+    privileges, realms, API keys, anonymous access, and audit logs. The
+    `/internal/security` routes are kkRepo management APIs; the
+    `/service/rest/v1/security` routes provide Nexus-compatible security REST
+    behavior. Management operations require their documented Nexus-style
+    permission. Basic authentication and signed-in browser sessions are
+    supported where authentication is required. Repository scanning, findings,
+    policies, and waivers are documented separately in
+    `security-scanning.openapi.yaml`.
+
+    Feature-flagged, deprecated legacy account/security UI routes under
+    `/service/rest/internal/ui` are not included. The active content-selector
+    preview endpoint under that prefix is documented below.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Authentication
+  - name: Security overview
+  - name: Users
+  - name: Roles
+  - name: Privileges
+  - name: Realms
+  - name: API keys
+  - name: Anonymous access
+  - name: Audit log
+  - name: Nexus-compatible security
+paths:
+  /internal/security/context:
+    get:
+      tags: [Security overview]
+      operationId: getSecurityUiContext
+      summary: Read bootstrap, session, and permissions context
+      description: Publicly accessible. Returns a null session and empty permissions when no user is authenticated.
+      security: []
+      responses:
+        '200':
+          description: UI security bootstrap context
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UiContext'
+
+  /internal/security/bootstrap:
+    get:
+      tags: [Security overview]
+      operationId: getAdminBootstrapStatus
+      summary: Read initial administrator setup status
+      description: Publicly accessible; intended for first-run setup.
+      security: []
+      responses:
+        '200':
+          description: Bootstrap state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBootstrapStatus'
+
+  /internal/security/bootstrap/admin:
+    post:
+      tags: [Security overview]
+      operationId: initializeAdmin
+      summary: Initialize the built-in administrator
+      description: |
+        Publicly accessible only as a first-run operation. Fails if the
+        administrator has already been initialized. Password and confirmation
+        must match and meet the minimum length in the bootstrap status.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBootstrapCommand'
+      responses:
+        '200':
+          description: Initialized administrator
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+
+  /internal/security/summary:
+    get:
+      tags: [Security overview]
+      operationId: getSecuritySummary
+      summary: Read security catalog counts
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Counts of users, roles, privileges, realms, and API keys
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecuritySummary'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/session:
+    get:
+      tags: [Authentication]
+      operationId: getSecuritySession
+      summary: Read the authenticated session
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current authenticated principal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/security/permissions:
+    get:
+      tags: [Security overview]
+      operationId: getEffectivePermissions
+      summary: List effective permissions for the current principal
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Effective permission strings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/security/content-selectors/options:
+    get:
+      tags: [Privileges]
+      operationId: getContentSelectorManagementOptions
+      summary: Read content-selector management options
+      description: |
+        Requires authentication and at least one selector permission. The
+        response includes the caller's selector/privilege permissions and only
+        exposes repository choices and usage references allowed by those
+        permissions.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Content-selector management options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentSelectorOptions'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/internal/ui/content-selectors/preview:
+    post:
+      tags: [Privileges]
+      operationId: previewContentSelector
+      summary: Preview a content-selector expression
+      description: Requires authentication and either `nexus:selectors:create` or `nexus:selectors:update`. Results are capped; `total` can be a lower bound when `totalExact` is false.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContentSelectorPreviewCommand'
+      responses:
+        '200':
+          description: Preview result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentSelectorPreviewResult'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/login/options:
+    get:
+      tags: [Authentication]
+      operationId: getLoginOptions
+      summary: Read enabled login methods
+      security: []
+      responses:
+        '200':
+          description: Enabled login methods
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginOptions'
+
+  /internal/security/login:
+    post:
+      tags: [Authentication]
+      operationId: loginWithPassword
+      summary: Sign in with a username and password
+      description: Creates an authenticated browser session. `returnTo` is restricted to a safe local path.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginCommand'
+      responses:
+        '200':
+          description: Login succeeded; session cookie is set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/security/basic/login:
+    get:
+      tags: [Authentication]
+      operationId: establishBasicAuthSession
+      summary: Establish a browser session from HTTP Basic authentication
+      description: Redirects to a safe local `returnTo` path after successful authentication.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/returnTo'
+      responses:
+        '302':
+          description: Redirect to the selected local path
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/security/oidc/login:
+    get:
+      tags: [Authentication]
+      operationId: startOidcLogin
+      summary: Start OIDC authorization-code login
+      description: Creates a state value in the browser session and redirects to the configured OIDC authorization endpoint.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/returnTo'
+      responses:
+        '302':
+          description: Redirect to the OIDC provider
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '400':
+          description: OIDC configuration is missing or invalid.
+        '404':
+          description: No active OIDC realm is configured.
+
+  /internal/security/oidc/callback:
+    get:
+      tags: [Authentication]
+      operationId: completeOidcLogin
+      summary: Complete OIDC login
+      description: Validates the session-bound state and returned token, establishes a browser session, and redirects to the saved local path.
+      security: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: id_token
+          in: query
+          schema:
+            type: string
+        - name: access_token
+          in: query
+          schema:
+            type: string
+        - name: error
+          in: query
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Login succeeded; redirect to saved local path
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+        '401':
+          description: OIDC state or token validation failed.
+
+  /internal/security/logout:
+    get:
+      tags: [Authentication]
+      operationId: logout
+      summary: Clear the current browser session
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/returnTo'
+      responses:
+        '302':
+          description: Redirect after clearing the session
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+
+  /internal/security/users:
+    get:
+      tags: [Users]
+      operationId: listSecurityUsers
+      summary: List security users
+      description: Requires `nexus:users:read`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: source
+          in: query
+          schema:
+            type: string
+        - name: userId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Matching users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Users]
+      operationId: createSecurityUser
+      summary: Create a security user
+      description: Requires `nexus:users:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCommand'
+      responses:
+        '200':
+          description: Created user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/users/{source}/{userId}:
+    parameters:
+      - name: source
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [Users]
+      operationId: updateSecurityUser
+      summary: Update a security user
+      description: Requires `nexus:users:update`. The path source and user ID override the corresponding body fields.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCommand'
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    delete:
+      tags: [Users]
+      operationId: deleteSecurityUser
+      summary: Delete a security user
+      description: Requires `nexus:users:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: User deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/roles:
+    get:
+      tags: [Roles]
+      operationId: listSecurityRoles
+      summary: List security roles
+      description: Requires `nexus:roles:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Security roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Roles]
+      operationId: createSecurityRole
+      summary: Create a security role
+      description: Requires `nexus:roles:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCommand'
+      responses:
+        '200':
+          description: Created role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/roles/{roleId}:
+    parameters:
+      - name: roleId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [Roles]
+      operationId: updateSecurityRole
+      summary: Update a security role
+      description: Requires `nexus:roles:update`. The path role ID overrides the body roleId.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCommand'
+      responses:
+        '200':
+          description: Updated role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    delete:
+      tags: [Roles]
+      operationId: deleteSecurityRole
+      summary: Delete a security role
+      description: Requires `nexus:roles:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Role deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/roles/{roleId}/external-mappings:
+    put:
+      tags: [Roles]
+      operationId: updateSecurityRoleExternalMappings
+      summary: Replace external identity mappings for a role
+      description: Requires `nexus:roles:update`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: roleId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/ExternalRoleMapping'
+      responses:
+        '200':
+          description: Updated role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/privileges:
+    get:
+      tags: [Privileges]
+      operationId: listSecurityPrivileges
+      summary: List privileges
+      description: Requires `nexus:privileges:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Privilege catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PrivilegeView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Privileges]
+      operationId: createSecurityPrivilege
+      summary: Create a privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrivilegeCommand'
+      responses:
+        '200':
+          description: Created privilege
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivilegeView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/privileges/{privilegeId}:
+    parameters:
+      - name: privilegeId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [Privileges]
+      operationId: updateSecurityPrivilege
+      summary: Update a privilege
+      description: Requires `nexus:privileges:update`. The path privilege ID overrides the body ID.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrivilegeCommand'
+      responses:
+        '200':
+          description: Updated privilege
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivilegeView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    delete:
+      tags: [Privileges]
+      operationId: deleteSecurityPrivilege
+      summary: Delete a privilege
+      description: Requires `nexus:privileges:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Privilege deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/realms:
+    get:
+      tags: [Realms]
+      operationId: listSecurityRealms
+      summary: List authentication realms
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Realm configuration
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RealmView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Realms]
+      operationId: replaceSecurityRealms
+      summary: Replace authentication realm configuration
+      description: Requires `nexus:settings:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/RealmCommand'
+      responses:
+        '200':
+          description: Saved realm configuration
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RealmView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/ldap:
+    get:
+      tags: [Realms]
+      operationId: getLdapSettings
+      summary: Read LDAP realm settings
+      description: Requires `nexus:ldap:read`. A configured bind password is returned as `********`, not plaintext.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: LDAP configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LdapSettings'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Realms]
+      operationId: updateLdapSettings
+      summary: Update LDAP realm settings
+      description: Requires `nexus:ldap:update`. Omitted fields retain existing configuration; the password placeholder preserves the stored secret.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LdapSettings'
+      responses:
+        '200':
+          description: Saved LDAP settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LdapSettings'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/oidc:
+    get:
+      tags: [Realms]
+      operationId: getOidcSettings
+      summary: Read OIDC realm settings
+      description: Requires `nexus:settings:read`. A configured client secret is returned as `********`, not plaintext.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: OIDC configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OidcSettings'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Realms]
+      operationId: updateOidcSettings
+      summary: Update OIDC realm settings
+      description: Requires `nexus:settings:update`. Omitted fields retain existing configuration; the secret placeholder preserves the stored client secret.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OidcSettings'
+      responses:
+        '200':
+          description: Saved OIDC settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OidcSettings'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/anonymous:
+    get:
+      tags: [Anonymous access]
+      operationId: getAnonymousSettings
+      summary: Read anonymous access settings
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Anonymous access configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnonymousSettings'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Anonymous access]
+      operationId: updateAnonymousSettings
+      summary: Update anonymous access settings
+      description: Requires `nexus:settings:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnonymousSettingsCommand'
+      responses:
+        '200':
+          description: Saved anonymous access settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnonymousSettings'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/anonymous/account:
+    put:
+      tags: [Anonymous access]
+      operationId: updateAnonymousAccount
+      summary: Set the account used for anonymous access
+      description: Requires `nexus:settings:update`. Both `enabled` and `userId` are required.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnonymousAccountCommand'
+      responses:
+        '200':
+          description: Saved anonymous access settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnonymousSettings'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/api-keys:
+    get:
+      tags: [API keys]
+      operationId: listSecurityApiKeys
+      summary: List API-key metadata
+      description: Requires `nexus:apikey:read`. Secret token material is never included.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: API-key metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApiKeyView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [API keys]
+      operationId: createSecurityApiKey
+      summary: Create or retrieve an owner-issued user token
+      description: |
+        Requires `nexus:apikey:create`. The response contains the token material;
+        store it securely. API-key listings contain metadata only.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyCommand'
+      responses:
+        '200':
+          description: API-key metadata and token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/api-keys/current:
+    get:
+      tags: [API keys]
+      operationId: listCurrentUserApiKeys
+      summary: List API-key metadata owned by the current user
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current user's API-key metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ApiKeyView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+    post:
+      tags: [API keys]
+      operationId: createCurrentUserApiKey
+      summary: Create an API key for the current user
+      description: |
+        Requires authentication. The owner is taken from the authenticated
+        session, not the request body. A caller authenticated with an API key
+        cannot create or reveal a user token. The returned token must be stored
+        securely.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyCommand'
+      responses:
+        '200':
+          description: API-key metadata and token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/api-keys/current/{id}/reset:
+    post:
+      tags: [API keys]
+      operationId: resetCurrentUserApiKey
+      summary: Rotate an API key owned by the current user
+      description: Requires authentication and ownership of the key. A caller authenticated with an API key cannot rotate a user token.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '200':
+          description: Rotated key metadata and new token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/api-keys/{id}:
+    delete:
+      tags: [API keys]
+      operationId: deleteSecurityApiKey
+      summary: Delete an API key
+      description: Requires `nexus:apikey:delete`.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '200':
+          description: API key deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/api-keys/current/{id}:
+    delete:
+      tags: [API keys]
+      operationId: deleteCurrentUserApiKey
+      summary: Delete an API key owned by the current user
+      description: Requires authentication and ownership of the key.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '200':
+          description: API key deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/security/audit-log:
+    get:
+      tags: [Audit log]
+      operationId: searchSecurityAuditLog
+      summary: Search security audit events
+      description: Requires `nexus:settings:read`. Page numbers are zero-based; size defaults to 50 and is capped at 200.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: actorSource
+          in: query
+          schema:
+            type: string
+        - name: actorUserId
+          in: query
+          schema:
+            type: string
+        - name: remoteAddr
+          in: query
+          schema:
+            type: string
+        - name: method
+          in: query
+          schema:
+            type: string
+        - name: path
+          in: query
+          schema:
+            type: string
+        - name: permission
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: integer
+        - name: outcome
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: Inclusive local date-time boundary, without a timezone.
+          schema:
+            type: string
+            example: '2026-01-01T00:00:00'
+        - name: to
+          in: query
+          description: Inclusive local date-time boundary, without a timezone.
+          schema:
+            type: string
+            example: '2026-01-31T23:59:59'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: Matching audit events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPage'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/users:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListSecurityUsers
+      summary: List users
+      description: Nexus-compatible endpoint; requires `nexus:users:read`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: userId
+          in: query
+          schema:
+            type: string
+        - name: source
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusUser'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateSecurityUser
+      summary: Create a local user
+      description: Requires `nexus:users:create`. A non-empty password is required.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusCreateUser'
+      responses:
+        '200':
+          description: Created user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusUser'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/user-sources:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListUserSources
+      summary: List user sources
+      description: Requires `nexus:users:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: User sources derived from configured realms
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusUserSource'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateSecurityUser
+      summary: Update a user
+      description: Requires `nexus:users:update`. Non-local users cannot be deleted; external user updates preserve provider-owned attributes.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusUser'
+      responses:
+        '204':
+          description: User updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteSecurityUser
+      summary: Delete a local user
+      description: Requires `nexus:users:delete`. Non-local users cannot be deleted.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: source
+          in: query
+          schema:
+            type: string
+      responses:
+        '204':
+          description: User deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/users/{userId}/change-password:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusChangeUserPassword
+      summary: Change a local user's password
+      description: Requires `nexus:*`. The request body is plain text.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              minLength: 1
+      responses:
+        '204':
+          description: Password changed
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/roles:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListSecurityRoles
+      summary: List roles
+      description: Requires `nexus:roles:read`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: source
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Roles ordered by role ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusRole'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateSecurityRole
+      summary: Create a role
+      description: Requires `nexus:roles:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusRole'
+      responses:
+        '200':
+          description: Created role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusRole'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusGetSecurityRole
+      summary: Read a role
+      description: Requires `nexus:roles:read`.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: source
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusRole'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateSecurityRole
+      summary: Update a role
+      description: Requires `nexus:roles:update`. The request ID must match the path ID.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusRole'
+      responses:
+        '204':
+          description: Role updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteSecurityRole
+      summary: Delete a role
+      description: Requires `nexus:roles:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Role deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/privileges:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListSecurityPrivileges
+      summary: List privileges
+      description: Requires `nexus:privileges:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Privileges ordered by name
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusPrivilege'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/{privilegeId}:
+    parameters:
+      - name: privilegeId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusGetSecurityPrivilege
+      summary: Read a privilege
+      description: Requires `nexus:privileges:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Privilege
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusPrivilege'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteSecurityPrivilege
+      summary: Delete a privilege
+      description: Requires `nexus:privileges:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Privilege deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/privileges/application:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateApplicationPrivilege
+      summary: Create an application privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '201':
+          description: Privilege created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/application/{privilegeId}:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateApplicationPrivilege
+      summary: Update an application privilege
+      description: Requires `nexus:privileges:update`. Request name must match the path ID.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: privilegeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '204':
+          description: Privilege updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /service/rest/v1/security/privileges/wildcard:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateWildcardPrivilege
+      summary: Create a wildcard privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '201':
+          description: Privilege created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/wildcard/{privilegeId}:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateWildcardPrivilege
+      summary: Update a wildcard privilege
+      description: Requires `nexus:privileges:update`. Request name must match the path ID.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: privilegeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '204':
+          description: Privilege updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /service/rest/v1/security/privileges/repository-admin:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateRepositoryAdminPrivilege
+      summary: Create a repository-admin privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '201':
+          description: Privilege created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/repository-admin/{privilegeId}:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateRepositoryAdminPrivilege
+      summary: Update a repository-admin privilege
+      description: Requires `nexus:privileges:update`. Request name must match the path ID.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: privilegeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '204':
+          description: Privilege updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /service/rest/v1/security/privileges/repository-view:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateRepositoryViewPrivilege
+      summary: Create a repository-view privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '201':
+          description: Privilege created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/repository-view/{privilegeId}:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateRepositoryViewPrivilege
+      summary: Update a repository-view privilege
+      description: Requires `nexus:privileges:update`. Request name must match the path ID.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: privilegeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '204':
+          description: Privilege updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /service/rest/v1/security/privileges/repository-content-selector:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateContentSelectorPrivilege
+      summary: Create a repository-content-selector privilege
+      description: Requires `nexus:privileges:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '201':
+          description: Privilege created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/privileges/repository-content-selector/{privilegeId}:
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateContentSelectorPrivilege
+      summary: Update a repository-content-selector privilege
+      description: Requires `nexus:privileges:update`. Request name must match the path ID.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: privilegeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusPrivilege'
+      responses:
+        '204':
+          description: Privilege updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/conflict'
+
+  /service/rest/v1/security/realms/available:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListAvailableRealms
+      summary: List available realms
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Available realms
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusRealm'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/realms/active:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListActiveRealms
+      summary: List active realms
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Active realm IDs in configured order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusReplaceActiveRealms
+      summary: Replace active realm order
+      description: Requires `nexus:settings:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+      responses:
+        '204':
+          description: Active realms updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/anonymous:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusGetAnonymousSettings
+      summary: Read anonymous access settings
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Anonymous access configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusAnonymousSettings'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateAnonymousSettings
+      summary: Update anonymous access settings
+      description: Requires `nexus:settings:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusAnonymousSettings'
+      responses:
+        '200':
+          description: Saved anonymous access settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusAnonymousSettings'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/content-selectors:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListContentSelectors
+      summary: List content selectors
+      description: Requires `nexus:selectors:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Content selectors
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusContentSelector'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateContentSelector
+      summary: Create a content selector
+      description: Requires `nexus:selectors:create`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusContentSelector'
+      responses:
+        '204':
+          description: Content selector created
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/content-selectors/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusGetContentSelector
+      summary: Read a content selector
+      description: Requires `nexus:selectors:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Content selector
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusContentSelector'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Nexus-compatible security]
+      operationId: nexusUpdateContentSelector
+      summary: Update a content selector
+      description: Requires `nexus:selectors:update`.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusContentSelector'
+      responses:
+        '204':
+          description: Content selector updated
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteContentSelector
+      summary: Delete a content selector
+      description: Requires `nexus:selectors:delete`. A selector referenced by a privilege cannot be deleted.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Content selector deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/api-keys:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListApiKeys
+      summary: List API-key metadata
+      description: Requires `nexus:apikey:read`; does not return token material.
+      security:
+        - basicAuth: []
+      parameters:
+        - name: domain
+          in: query
+          schema:
+            type: string
+        - name: ownerSource
+          in: query
+          schema:
+            type: string
+        - name: ownerUserId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: API-key metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusApiKey'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateApiKey
+      summary: Create an owner-issued user token
+      description: |
+        Requires `nexus:apikey:create`. The token is returned in this response;
+        store it securely. The request owner fields identify the token owner.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusApiKeyCommand'
+      responses:
+        '200':
+          description: API-key metadata and token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusCreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/api-keys/current:
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusListCurrentApiKeys
+      summary: List current user's API-key metadata
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current user's API-key metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NexusApiKey'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusCreateCurrentApiKey
+      summary: Create a key for the current user
+      description: Requires authentication; owner identity is taken from the current principal. Token material is returned only in this response.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusApiKeyCommand'
+      responses:
+        '200':
+          description: API-key metadata and token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusCreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/api-keys/{id}:
+    parameters:
+      - $ref: '#/components/parameters/apiKeyId'
+    get:
+      tags: [Nexus-compatible security]
+      operationId: nexusGetApiKey
+      summary: Read API-key metadata
+      description: Requires `nexus:apikey:read`; token material is not returned.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: API-key metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusApiKey'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteApiKey
+      summary: Delete an API key
+      description: Requires `nexus:apikey:delete`.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: API key deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/api-keys/{id}/reset:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusResetApiKey
+      summary: Rotate an API key
+      description: Requires `nexus:apikey:create`. Returns the new token material; only supported for owner-issued user tokens.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '200':
+          description: Updated metadata and newly rotated token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusCreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /service/rest/v1/security/api-keys/current/{id}:
+    delete:
+      tags: [Nexus-compatible security]
+      operationId: nexusDeleteCurrentApiKey
+      summary: Delete an API key owned by the current user
+      description: Requires authentication and ownership of the key.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '204':
+          description: API key deleted
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /service/rest/v1/security/api-keys/current/{id}/reset:
+    post:
+      tags: [Nexus-compatible security]
+      operationId: nexusResetCurrentApiKey
+      summary: Rotate an API key owned by the current user
+      description: Requires authentication and key ownership. Callers authenticated using an API key cannot rotate a user token.
+      security:
+        - basicAuth: []
+      parameters:
+        - $ref: '#/components/parameters/apiKeyId'
+      responses:
+        '200':
+          description: Updated metadata and newly rotated token material
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusCreatedApiKey'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication; signed-in browser sessions are also accepted where applicable.
+  parameters:
+    returnTo:
+      name: returnTo
+      in: query
+      required: false
+      description: Safe local redirect path; unsafe or invalid values use the default UI path.
+      schema:
+        type: string
+    apiKeyId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  responses:
+    unauthorized:
+      description: Authentication is required or credentials are invalid.
+    forbidden:
+      description: Caller lacks the required permission or resource ownership.
+    badRequest:
+      description: Invalid input, unsupported operation, or validation failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    notFound:
+      description: Resource not found.
+    conflict:
+      description: Request conflicts with the current resource state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        status:
+          type: integer
+        error:
+          type: string
+        message:
+          type: string
+    AdminBootstrapStatus:
+      type: object
+      required: [required, source, userId, roleId, minPasswordLength, anonymousAccessEnabled]
+      properties:
+        required:
+          type: boolean
+        source:
+          type: string
+        userId:
+          type: string
+        roleId:
+          type: string
+        minPasswordLength:
+          type: integer
+        anonymousAccessEnabled:
+          type: boolean
+    AdminBootstrapCommand:
+      type: object
+      required: [password, passwordConfirm]
+      properties:
+        password:
+          type: string
+          minLength: 8
+          writeOnly: true
+        passwordConfirm:
+          type: string
+          minLength: 8
+          writeOnly: true
+        anonymousAccessEnabled:
+          type: [boolean, 'null']
+    UiContext:
+      type: object
+      required: [bootstrap, permissions]
+      properties:
+        bootstrap:
+          $ref: '#/components/schemas/AdminBootstrapStatus'
+        session:
+          oneOf:
+            - $ref: '#/components/schemas/SessionView'
+            - type: 'null'
+        permissions:
+          type: array
+          items:
+            type: string
+    SessionView:
+      type: object
+      properties:
+        source:
+          type: string
+        userId:
+          type: string
+        realmId:
+          type: string
+        apiKeyId:
+          type: [integer, 'null']
+          format: int64
+        roles:
+          type: array
+          items:
+            type: string
+    SecuritySummary:
+      type: object
+      properties:
+        users:
+          type: integer
+        roles:
+          type: integer
+        privileges:
+          type: integer
+        activeRealms:
+          type: integer
+        apiKeys:
+          type: integer
+    ContentSelectorOptions:
+      type: object
+      properties:
+        permissions:
+          type: object
+          additionalProperties:
+            type: boolean
+        repositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentSelectorRepositoryOption'
+        usedBy:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+    ContentSelectorRepositoryOption:
+      type: object
+      properties:
+        name:
+          type: string
+        format:
+          type: string
+        type:
+          type: string
+    ContentSelectorPreviewCommand:
+      type: object
+      required: [repository, type, expression]
+      properties:
+        repository:
+          type: string
+          description: Repository name, `*`, or `*-<format>`.
+        type:
+          type: string
+        expression:
+          type: string
+    ContentSelectorPreviewResult:
+      type: object
+      properties:
+        total:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ContentSelectorPreviewAsset'
+        truncated:
+          type: boolean
+        totalExact:
+          type: boolean
+        scanned:
+          type: integer
+    ContentSelectorPreviewAsset:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        format:
+          type: string
+        contentType:
+          type: [string, 'null']
+        size:
+          type: [integer, 'null']
+          format: int64
+        repositoryName:
+          type: string
+        containingRepositoryName:
+          type: [string, 'null']
+        componentId:
+          type: [string, 'null']
+        blobUpdated:
+          type: [string, 'null']
+          format: date-time
+        lastDownloaded:
+          type: [string, 'null']
+          format: date-time
+    LoginOptions:
+      type: object
+      required: [oidcEnabled, ldapEnabled]
+      properties:
+        oidcEnabled:
+          type: boolean
+        ldapEnabled:
+          type: boolean
+    LoginCommand:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          writeOnly: true
+        returnTo:
+          type: [string, 'null']
+    LoginResult:
+      type: object
+      properties:
+        returnTo:
+          type: string
+    UserCommand:
+      type: object
+      properties:
+        source:
+          type: string
+        userId:
+          type: string
+        firstName:
+          type: [string, 'null']
+        lastName:
+          type: [string, 'null']
+        email:
+          type: [string, 'null']
+        password:
+          type: [string, 'null']
+          writeOnly: true
+        passwordHash:
+          type: [string, 'null']
+          writeOnly: true
+          description: Optional imported password hash; plaintext password and hash are never returned.
+        status:
+          type: [string, 'null']
+        externalId:
+          type: [string, 'null']
+        roles:
+          type: array
+          items:
+            type: string
+        attributes:
+          type: object
+          additionalProperties: true
+    UserView:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        source:
+          type: string
+        userId:
+          type: string
+        firstName:
+          type: [string, 'null']
+        lastName:
+          type: [string, 'null']
+        email:
+          type: [string, 'null']
+        status:
+          type: string
+        externalId:
+          type: [string, 'null']
+        external:
+          type: boolean
+        roles:
+          type: array
+          items:
+            type: string
+        attributes:
+          type: object
+          additionalProperties: true
+        externalRoles:
+          type: [array, 'null']
+          items:
+            type: string
+    ExternalRoleMapping:
+      type: object
+      properties:
+        realmId:
+          type: string
+        externalName:
+          type: string
+    RoleCommand:
+      type: object
+      properties:
+        roleId:
+          type: string
+        source:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        readOnly:
+          type: [boolean, 'null']
+        privileges:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+        attributes:
+          type: object
+          additionalProperties: true
+        externalMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalRoleMapping'
+    RoleView:
+      type: object
+      properties:
+        roleId:
+          type: string
+        source:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        readOnly:
+          type: boolean
+        privileges:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+        attributes:
+          type: object
+          additionalProperties: true
+        externalMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalRoleMapping'
+    PrivilegeCommand:
+      type: object
+      properties:
+        privilegeId:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        type:
+          type: string
+        readOnly:
+          type: [boolean, 'null']
+        properties:
+          type: object
+          additionalProperties: true
+    PrivilegeView:
+      type: object
+      properties:
+        privilegeId:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        type:
+          type: string
+        readOnly:
+          type: boolean
+        properties:
+          type: object
+          additionalProperties: true
+        permission:
+          type: [string, 'null']
+    RealmCommand:
+      type: object
+      properties:
+        realmId:
+          type: string
+        type:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: [boolean, 'null']
+        priority:
+          type: [integer, 'null']
+        attributes:
+          type: object
+          additionalProperties: true
+    RealmView:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        realmId:
+          type: string
+        type:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: boolean
+        priority:
+          type: integer
+        attributes:
+          type: object
+          additionalProperties: true
+    LdapSettings:
+      type: object
+      description: Request fields may be omitted to retain current values. Configured `authPassword` is masked as `********` in responses; send that placeholder to preserve the stored secret.
+      properties:
+        realmId:
+          type: string
+        type:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: [boolean, 'null']
+        priority:
+          type: [integer, 'null']
+        source:
+          type: string
+        url:
+          type: [string, 'null']
+        protocol:
+          type: [string, 'null']
+        host:
+          type: [string, 'null']
+        port:
+          type: [integer, 'null']
+        useTrustStore:
+          type: [boolean, 'null']
+        searchBase:
+          type: [string, 'null']
+        authScheme:
+          type: [string, 'null']
+        authRealm:
+          type: [string, 'null']
+        authUsername:
+          type: [string, 'null']
+        authPassword:
+          type: [string, 'null']
+          writeOnly: false
+        connectionTimeout:
+          type: [integer, 'null']
+        connectionRetryDelay:
+          type: [integer, 'null']
+        maxIncidentsCount:
+          type: [integer, 'null']
+        userBaseDn:
+          type: [string, 'null']
+        userSubtree:
+          type: [boolean, 'null']
+        userObjectClass:
+          type: [string, 'null']
+        userLdapFilter:
+          type: [string, 'null']
+        userIdAttribute:
+          type: [string, 'null']
+        userRealNameAttribute:
+          type: [string, 'null']
+        userMemberOfAttribute:
+          type: [string, 'null']
+        userEmailAddressAttribute:
+          type: [string, 'null']
+        userPasswordAttribute:
+          type: [string, 'null']
+        ldapGroupsAsRoles:
+          type: [boolean, 'null']
+        groupType:
+          type: [string, 'null']
+        groupBaseDn:
+          type: [string, 'null']
+        groupSubtree:
+          type: [boolean, 'null']
+        groupIdAttribute:
+          type: [string, 'null']
+        groupMemberAttribute:
+          type: [string, 'null']
+        groupMemberFormat:
+          type: [string, 'null']
+        groupObjectClass:
+          type: [string, 'null']
+        attributes:
+          type: object
+          additionalProperties: true
+    OidcSettings:
+      type: object
+      description: Request fields may be omitted to retain current values. Configured `clientSecret` is masked as `********` in responses; send that placeholder to preserve the stored secret.
+      properties:
+        realmId:
+          type: string
+        type:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: [boolean, 'null']
+        priority:
+          type: [integer, 'null']
+        source:
+          type: string
+        issuer:
+          type: [string, 'null']
+        issuerUri:
+          type: [string, 'null']
+        jwksUri:
+          type: [string, 'null']
+        audience:
+          type: [string, 'null']
+        clientId:
+          type: [string, 'null']
+        clientSecret:
+          type: [string, 'null']
+          writeOnly: false
+        authorizationEndpoint:
+          type: [string, 'null']
+        tokenEndpoint:
+          type: [string, 'null']
+        redirectUri:
+          type: [string, 'null']
+        scopes:
+          type: [string, 'null']
+        userIdClaim:
+          type: [string, 'null']
+        firstNameClaim:
+          type: [string, 'null']
+        lastNameClaim:
+          type: [string, 'null']
+        emailClaim:
+          type: [string, 'null']
+        groupsClaim:
+          type: [string, 'null']
+        rolesClaim:
+          type: [string, 'null']
+        clockSkewSeconds:
+          type: [integer, 'null']
+        jwksCacheSeconds:
+          type: [integer, 'null']
+        attributes:
+          type: object
+          additionalProperties: true
+    AnonymousSettingsCommand:
+      type: object
+      properties:
+        enabled:
+          type: [boolean, 'null']
+        userSource:
+          type: [string, 'null']
+        userId:
+          type: [string, 'null']
+        realmName:
+          type: [string, 'null']
+    AnonymousAccountCommand:
+      type: object
+      required: [enabled, userId]
+      properties:
+        enabled:
+          type: boolean
+        userId:
+          type: string
+    AnonymousSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        userSource:
+          type: string
+        userId:
+          type: string
+        realmName:
+          type: string
+    ApiKeyCommand:
+      type: object
+      properties:
+        domain:
+          type: string
+          description: Credential domain; defaults to the standard Nexus domain when omitted.
+        ownerSource:
+          type: string
+        ownerUserId:
+          type: string
+        displayName:
+          type: [string, 'null']
+        status:
+          type: [string, 'null']
+        scopes:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+          example: '2027-01-31T00:00:00'
+        encryptedPayload:
+          type: [string, 'null']
+          writeOnly: true
+        apiKeyHash:
+          type: [string, 'null']
+          writeOnly: true
+    ApiKeyView:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        domain:
+          type: string
+        ownerSource:
+          type: string
+        ownerUserId:
+          type: string
+        displayName:
+          type: [string, 'null']
+        status:
+          type: string
+        tokenPrefix:
+          type: [string, 'null']
+        scopes:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        updatedAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        expiresAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        lastUsedAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+    CreatedApiKey:
+      type: object
+      properties:
+        apiKey:
+          $ref: '#/components/schemas/ApiKeyView'
+        token:
+          type: [string, 'null']
+          description: Secret token material; store securely. It may be absent when an existing non-rotated key is reused.
+    AuditLogPage:
+      type: object
+      properties:
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        size:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLogEntry'
+    AuditLogEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        occurredAt:
+          type: string
+          description: Local date-time without timezone.
+        actorSource:
+          type: [string, 'null']
+        actorUserId:
+          type: [string, 'null']
+        actorRealmId:
+          type: [string, 'null']
+        actorApiKeyId:
+          type: [integer, 'null']
+          format: int64
+        remoteAddr:
+          type: [string, 'null']
+        method:
+          type: [string, 'null']
+        path:
+          type: [string, 'null']
+        permission:
+          type: [string, 'null']
+        status:
+          type: [integer, 'null']
+        outcome:
+          type: [string, 'null']
+        details:
+          type: object
+          additionalProperties: true
+    NexusUser:
+      type: object
+      properties:
+        userId:
+          type: string
+        firstName:
+          type: [string, 'null']
+        lastName:
+          type: [string, 'null']
+        emailAddress:
+          type: [string, 'null']
+        source:
+          type: string
+        status:
+          type: string
+          description: Nexus-compatible lowercase status.
+        readOnly:
+          type: [boolean, 'null']
+        roles:
+          type: array
+          items:
+            type: string
+        externalRoles:
+          type: array
+          items:
+            type: string
+    NexusCreateUser:
+      type: object
+      required: [userId, password]
+      properties:
+        userId:
+          type: string
+        firstName:
+          type: [string, 'null']
+        lastName:
+          type: [string, 'null']
+        emailAddress:
+          type: [string, 'null']
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+        status:
+          type: [string, 'null']
+        roles:
+          type: array
+          items:
+            type: string
+    NexusUserSource:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    NexusRole:
+      type: object
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        privileges:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+    NexusPrivilege:
+      type: object
+      properties:
+        type:
+          type: string
+          description: Common types include application, wildcard, repository-admin, repository-view, and repository-content-selector.
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        readOnly:
+          type: [boolean, 'null']
+        pattern:
+          type: [string, 'null']
+        domain:
+          type: [string, 'null']
+        actions:
+          type: array
+          items:
+            type: string
+        format:
+          type: [string, 'null']
+        repository:
+          type: [string, 'null']
+        contentSelector:
+          type: [string, 'null']
+        properties:
+          type: object
+          additionalProperties: true
+        permission:
+          type: [string, 'null']
+      description: |
+        Fields vary by `type`: wildcard uses `pattern`; application uses
+        `domain` and `actions`; repository types use `format`, `repository`,
+        and `actions`; repository-content-selector also uses `contentSelector`.
+    NexusRealm:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+    NexusAnonymousSettings:
+      type: object
+      properties:
+        enabled:
+          type: [boolean, 'null']
+        userId:
+          type: [string, 'null']
+        realmName:
+          type: [string, 'null']
+    NexusContentSelector:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        description:
+          type: [string, 'null']
+        expression:
+          type: string
+    NexusApiKeyCommand:
+      type: object
+      properties:
+        domain:
+          type: [string, 'null']
+        ownerSource:
+          type: [string, 'null']
+        ownerUserId:
+          type: [string, 'null']
+        displayName:
+          type: [string, 'null']
+        status:
+          type: [string, 'null']
+        scopes:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        encryptedPayload:
+          type: [string, 'null']
+          writeOnly: true
+        apiKeyHash:
+          type: [string, 'null']
+          writeOnly: true
+    NexusApiKey:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        domain:
+          type: string
+        ownerSource:
+          type: string
+        ownerUserId:
+          type: string
+        displayName:
+          type: [string, 'null']
+        status:
+          type: string
+        tokenPrefix:
+          type: [string, 'null']
+        scopes:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        updatedAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        expiresAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+        lastUsedAt:
+          type: [string, 'null']
+          description: Local date-time without timezone.
+    NexusCreatedApiKey:
+      type: object
+      properties:
+        apiKey:
+          $ref: '#/components/schemas/NexusApiKey'
+        token:
+          type: [string, 'null']
+          description: Secret token material returned on create or reset; store it securely.

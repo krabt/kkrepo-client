@@ -1,0 +1,883 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Docker Registry HTTP API V2
+  version: 1.6.0
+  description: |
+    OpenAPI description of kkRepo's Docker Registry V2 and OCI routes.
+    This covers the registry routes and the Docker bearer-token endpoint implemented
+    by kkRepo; it is not a description of the Nexus administrative REST API.
+
+    Two route layouts are supported:
+    - Shared entrypoint: set the `repository` server variable and route image paths
+      under `/v2/{repository}/...`.
+    - Repository connector: use the connector server, which is already bound to one
+      repository and routes image paths under `/v2/...`.
+
+    The `{name}` path parameter represents a complete slash-separated image name.
+    OpenAPI tooling may need custom path handling because an image name can contain
+    multiple path segments. Requests and responses preserve registry media types and
+    headers. Reads from repositories that allow anonymous access may omit credentials.
+  termsOfService: https://github.com/klboke/kkRepo
+  contact:
+    name: kkRepo
+    url: https://github.com/klboke/kkRepo
+servers:
+  - url: https://registry.example.com/v2/{repository}
+    description: Shared registry entrypoint
+    variables:
+      repository:
+        default: docker-hosted
+        description: kkRepo Docker repository name
+  - url: https://registry.example.com/v2
+    description: Repository-level connector (the repository is selected by the connector)
+tags:
+  - name: Registry
+    description: Docker Registry V2 and OCI Distribution operations
+  - name: Authentication
+    description: Docker bearer-token exchange
+paths:
+  /v2/:
+    get:
+      tags: [Registry]
+      summary: Check registry API version
+      description: Returns the Docker Registry API version header. This endpoint may challenge for authentication.
+      servers:
+        - url: https://registry.example.com
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '200':
+          description: Registry API is available
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+    head:
+      tags: [Registry]
+      summary: Check registry API version without a response body
+      servers:
+        - url: https://registry.example.com
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '200':
+          description: Registry API is available
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /_catalog:
+    get:
+      tags: [Registry]
+      summary: List repositories
+      description: Returns a paginated repository catalog.
+      parameters:
+        - $ref: '#/components/parameters/pageSize'
+        - $ref: '#/components/parameters/last'
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Repository page
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Link:
+              $ref: '#/components/headers/nextLink'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Catalog'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/manifests/{reference}:
+    parameters:
+      - $ref: '#/components/parameters/name'
+      - $ref: '#/components/parameters/reference'
+    get:
+      tags: [Registry]
+      summary: Fetch a manifest
+      description: The reference is a tag or digest. Manifest negotiation uses the Accept header.
+      parameters:
+        - $ref: '#/components/parameters/manifestAccept'
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Manifest content
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Content-Type:
+              $ref: '#/components/headers/contentType'
+          content:
+            application/vnd.docker.distribution.manifest.v2+json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+            application/vnd.docker.distribution.manifest.list.v2+json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+            application/vnd.oci.image.manifest.v1+json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+            application/vnd.oci.image.index.v1+json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+            application/vnd.oci.artifact.manifest.v1+json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+        '405':
+          $ref: '#/components/responses/registryError'
+    head:
+      tags: [Registry]
+      summary: Check a manifest
+      parameters:
+        - $ref: '#/components/parameters/manifestAccept'
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Manifest exists
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Content-Type:
+              $ref: '#/components/headers/contentType'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    put:
+      tags: [Registry]
+      summary: Publish a manifest
+      description: Supported for hosted repositories subject to repository write policy and permissions.
+      parameters:
+        - name: tag
+          in: query
+          description: Optional tag values associated with the manifest; may be repeated.
+          required: false
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - name: Content-Type
+          in: header
+          required: true
+          schema:
+            type: string
+            enum:
+              - application/vnd.docker.distribution.manifest.v2+json
+              - application/vnd.docker.distribution.manifest.list.v2+json
+              - application/vnd.oci.image.manifest.v1+json
+              - application/vnd.oci.image.index.v1+json
+              - application/vnd.oci.artifact.manifest.v1+json
+      requestBody:
+        required: true
+        content:
+          application/vnd.docker.distribution.manifest.v2+json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+          application/vnd.docker.distribution.manifest.list.v2+json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+          application/vnd.oci.image.manifest.v1+json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+          application/vnd.oci.image.index.v1+json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+          application/vnd.oci.artifact.manifest.v1+json:
+            schema:
+              $ref: '#/components/schemas/Manifest'
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '201':
+          description: Manifest created
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Location:
+              $ref: '#/components/headers/location'
+        '400':
+          $ref: '#/components/responses/registryError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/registryError'
+        '405':
+          $ref: '#/components/responses/registryError'
+    delete:
+      tags: [Registry]
+      summary: Delete a manifest
+      description: Deletes the selected manifest reference and follows Registry V2 hosted write policy.
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '202':
+          description: Manifest deletion accepted
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/registryError'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/blobs/{digest}:
+    parameters:
+      - $ref: '#/components/parameters/name'
+      - $ref: '#/components/parameters/digest'
+    get:
+      tags: [Registry]
+      summary: Download a blob
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Blob content
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Accept-Ranges:
+              description: Indicates byte-range support when present.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial blob content
+          headers:
+            Content-Range:
+              description: Byte range returned.
+              schema:
+                type: string
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    head:
+      tags: [Registry]
+      summary: Check a blob
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Blob exists
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Content-Length:
+              $ref: '#/components/headers/contentLength'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    delete:
+      tags: [Registry]
+      summary: Delete a blob
+      description: Supported only where the repository and caller permit hosted deletion.
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '202':
+          description: Blob deletion accepted
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/registryError'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/blobs/uploads/:
+    parameters:
+      - $ref: '#/components/parameters/name'
+    post:
+      tags: [Registry]
+      summary: Start a blob upload or mount an existing blob
+      description: |
+        Starts an upload session. When `mount` is supplied, kkRepo may instead
+        complete a cross-repository mount and return 201 with the mounted digest.
+      parameters:
+        - name: mount
+          in: query
+          description: Digest of a blob to mount from another repository.
+          required: false
+          schema:
+            $ref: '#/components/schemas/Digest'
+        - name: from
+          in: query
+          description: Source repository for a cross-repository mount.
+          required: false
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '202':
+          description: Upload session created
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Location:
+              $ref: '#/components/headers/location'
+            Range:
+              $ref: '#/components/headers/uploadRange'
+            Docker-Upload-UUID:
+              $ref: '#/components/headers/uploadUuid'
+        '201':
+          description: Blob mounted without an upload session
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Location:
+              $ref: '#/components/headers/location'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/registryError'
+        '405':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/blobs/uploads/{uuid}:
+    parameters:
+      - $ref: '#/components/parameters/name'
+      - $ref: '#/components/parameters/uploadUuid'
+    get:
+      tags: [Registry]
+      summary: Get upload session status
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '204':
+          description: Upload session status
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Location:
+              $ref: '#/components/headers/location'
+            Range:
+              $ref: '#/components/headers/uploadRange'
+            Docker-Upload-UUID:
+              $ref: '#/components/headers/uploadUuid'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    head:
+      tags: [Registry]
+      summary: Get upload session status without a response body
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '204':
+          description: Upload session status
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Location:
+              $ref: '#/components/headers/location'
+            Range:
+              $ref: '#/components/headers/uploadRange'
+            Docker-Upload-UUID:
+              $ref: '#/components/headers/uploadUuid'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    patch:
+      tags: [Registry]
+      summary: Append bytes to an upload session
+      parameters:
+        - name: Content-Type
+          in: header
+          required: true
+          schema:
+            type: string
+            example: application/octet-stream
+        - name: Content-Range
+          in: header
+          required: false
+          description: Optional byte range for the uploaded chunk.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '202':
+          description: Chunk accepted; continue using the returned upload location.
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Location:
+              $ref: '#/components/headers/location'
+            Range:
+              $ref: '#/components/headers/uploadRange'
+            Docker-Upload-UUID:
+              $ref: '#/components/headers/uploadUuid'
+        '400':
+          $ref: '#/components/responses/registryError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+        '416':
+          $ref: '#/components/responses/registryError'
+    put:
+      tags: [Registry]
+      summary: Complete a blob upload
+      parameters:
+        - name: digest
+          in: query
+          required: true
+          description: Digest of the complete uploaded blob.
+          schema:
+            $ref: '#/components/schemas/Digest'
+        - name: Content-Range
+          in: header
+          required: false
+          description: Optional byte range for the final request body.
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '201':
+          description: Blob upload completed
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Docker-Content-Digest:
+              $ref: '#/components/headers/contentDigest'
+            Location:
+              $ref: '#/components/headers/location'
+        '400':
+          $ref: '#/components/responses/registryError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+    delete:
+      tags: [Registry]
+      summary: Cancel an upload session
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+      responses:
+        '204':
+          description: Upload session cancelled
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/tags/list:
+    parameters:
+      - $ref: '#/components/parameters/name'
+    get:
+      tags: [Registry]
+      summary: List image tags
+      parameters:
+        - $ref: '#/components/parameters/pageSize'
+        - $ref: '#/components/parameters/last'
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Tag page
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            Link:
+              $ref: '#/components/headers/nextLink'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagList'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /{name}/referrers/{digest}:
+    parameters:
+      - $ref: '#/components/parameters/name'
+      - $ref: '#/components/parameters/digest'
+    get:
+      tags: [Registry]
+      summary: List OCI referrers for a subject manifest
+      parameters:
+        - name: artifactType
+          in: query
+          required: false
+          description: Optional artifact type filter.
+          schema:
+            type: string
+      security:
+        - bearerAuth: []
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: OCI index containing matching referrer descriptors
+          headers:
+            Docker-Distribution-API-Version:
+              $ref: '#/components/headers/apiVersion'
+            OCI-Filters-Applied:
+              description: Present when a supported artifactType filter was applied.
+              schema:
+                type: string
+                example: artifactType
+            Content-Type:
+              description: OCI image index media type.
+              schema:
+                type: string
+                example: application/vnd.oci.image.index.v1+json
+          content:
+            application/vnd.oci.image.index.v1+json:
+              schema:
+                $ref: '#/components/schemas/Referrers'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/registryError'
+
+  /service/rest/v1/docker/token:
+    get:
+      tags: [Authentication]
+      summary: Exchange registry credentials for a bearer token
+      description: |
+        Registry authentication challenges advertise this endpoint as the token
+        realm. Docker clients normally call it automatically, optionally with HTTP
+        Basic credentials and one or more scope values. The `service` parameter is
+        accepted for registry-client compatibility.
+      servers:
+        - url: https://registry.example.com
+      security:
+        - basicAuth: []
+        - {}
+      parameters:
+        - name: service
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          description: Requested registry scope; may be repeated.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+          examples:
+            pull:
+              value: repository:docker-hosted/team/app:pull
+      responses:
+        '200':
+          description: Bearer token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/registryError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Short-lived bearer token obtained from the token realm in a registry challenge.
+    basicAuth:
+      type: http
+      scheme: basic
+      description: Registry credentials; Docker clients typically exchange these for a bearer token.
+  parameters:
+    name:
+      name: name
+      in: path
+      required: true
+      description: Full slash-separated image name, for example `team/app`.
+      schema:
+        type: string
+    reference:
+      name: reference
+      in: path
+      required: true
+      description: Manifest tag or digest.
+      schema:
+        type: string
+    digest:
+      name: digest
+      in: path
+      required: true
+      description: Content digest, currently SHA-256.
+      schema:
+        $ref: '#/components/schemas/Digest'
+    uploadUuid:
+      name: uuid
+      in: path
+      required: true
+      description: Upload session identifier returned in Docker-Upload-UUID and Location.
+      schema:
+        type: string
+    pageSize:
+      name: n
+      in: query
+      required: false
+      description: Requested page size. kkRepo defaults to 100 and caps pagination at 1000.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+    last:
+      name: last
+      in: query
+      required: false
+      description: Return entries after this value.
+      schema:
+        type: string
+    manifestAccept:
+      name: Accept
+      in: header
+      required: false
+      description: Accepted manifest media types.
+      schema:
+        type: array
+        items:
+          type: string
+      style: simple
+      explode: false
+  headers:
+    apiVersion:
+      description: Registry API version marker.
+      schema:
+        type: string
+        example: registry/2.0
+    contentDigest:
+      description: Digest of the returned or created content.
+      schema:
+        $ref: '#/components/schemas/Digest'
+    contentType:
+      description: Media type of the manifest.
+      schema:
+        type: string
+    contentLength:
+      description: Number of bytes in the blob.
+      schema:
+        type: integer
+        format: int64
+    location:
+      description: URL of the resource or next upload-session request.
+      schema:
+        type: string
+        format: uri-reference
+    uploadRange:
+      description: Byte range currently accepted for the upload session.
+      schema:
+        type: string
+        example: 0-19
+    uploadUuid:
+      description: Upload session identifier.
+      schema:
+        type: string
+    nextLink:
+      description: Link to the next page, when more entries are available.
+      schema:
+        type: string
+  responses:
+    unauthorized:
+      description: Authentication is required or the supplied credentials are invalid.
+      headers:
+        Docker-Distribution-API-Version:
+          $ref: '#/components/headers/apiVersion'
+        WWW-Authenticate:
+          description: Registry bearer-token challenge (or configured authentication challenge).
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    registryError:
+      description: Registry protocol error.
+      headers:
+        Docker-Distribution-API-Version:
+          $ref: '#/components/headers/apiVersion'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Digest:
+      type: string
+      pattern: '^sha256:[a-f0-9]{64}$'
+      examples:
+        - sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    Manifest:
+      type: object
+      description: Docker schema 2 or OCI manifest/index JSON object.
+      additionalProperties: true
+    TagList:
+      type: object
+      required: [name, tags]
+      properties:
+        name:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+    Catalog:
+      type: object
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items:
+            type: string
+    Referrers:
+      type: object
+      required: [schemaVersion, mediaType, manifests]
+      properties:
+        schemaVersion:
+          type: integer
+          const: 2
+        mediaType:
+          type: string
+          const: application/vnd.oci.image.index.v1+json
+        manifests:
+          type: array
+          items:
+            $ref: '#/components/schemas/Descriptor'
+    Descriptor:
+      type: object
+      required: [mediaType, digest, size]
+      properties:
+        mediaType:
+          type: string
+        digest:
+          $ref: '#/components/schemas/Digest'
+        size:
+          type: integer
+          minimum: 0
+        artifactType:
+          type: string
+        annotations:
+          type: object
+          additionalProperties:
+            type: string
+      additionalProperties: true
+    Token:
+      type: object
+      required: [token, access_token, expires_in, issued_at]
+      properties:
+        token:
+          type: string
+        access_token:
+          type: string
+        expires_in:
+          type: integer
+          format: int64
+        issued_at:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+              detail: {}

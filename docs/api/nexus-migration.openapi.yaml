@@ -1,0 +1,1037 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Nexus Migration API
+  version: 1.6.0
+  description: |
+    Administrative endpoints for Nexus metadata migration and repository
+    metadata/package synchronization. All operations require an authenticated
+    administrator authorized for `nexus:*`. Basic authentication is shown;
+    a signed-in administrator session is also accepted. The metadata preflight
+    and migration endpoints use the existing target blob store named `default`;
+    create it before using either endpoint.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Nexus metadata migration
+  - name: Repository data migration
+paths:
+  /internal/migration/nexus/preflight:
+    post:
+      tags: [Nexus metadata migration]
+      operationId: preflightNexusMigration
+      summary: Inspect source Nexus metadata and migration support
+      description: |
+        Performs a non-writing preflight and returns source inventory, supported
+        and unsupported items, security findings, and a migration plan. Supply
+        `sourceUsername` and `sourcePassword`; legacy `username` and `password`
+        aliases are also accepted.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusMigrationCommand'
+      responses:
+        '200':
+          description: Preflight report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusMigrationPreflight'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '502':
+          $ref: '#/components/responses/sourceUnavailable'
+
+  /internal/migration/nexus/run:
+    post:
+      tags: [Nexus metadata migration]
+      operationId: runNexusMigration
+      summary: Migrate Nexus system metadata
+      description: |
+        Executes metadata migration for users, roles, privileges, realms,
+        anonymous settings, blob stores, repository definitions, and supported
+        routing rules. Resolve blocking preflight issues first. The endpoint
+        always executes a real migration; the request's optional `dryRun`
+        property is ignored. The target blob store named `default` must exist.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NexusMigrationCommand'
+      responses:
+        '200':
+          description: Migration result and post-migration validation report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NexusMigrationResult'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '502':
+          $ref: '#/components/responses/sourceUnavailable'
+
+  /internal/migration/nexus/repository-data/start:
+    post:
+      tags: [Repository data migration]
+      operationId: startRepositoryDataMigration
+      summary: Create a repository-data migration job
+      description: |
+        Scans the source inventory, creates a persistent migration job, and
+        starts metadata discovery asynchronously. If `repositories` and
+        `repositoryNames` are empty, all supported hosted repositories are
+        selected. Proxy repositories are excluded unless explicitly listed in
+        `backupProxyRepositories` or `backupProxyRepositoryNames`. Matching
+        target repositories must already exist with the same format and
+        repository type. Page size is clamped to 100–5000 (default 1000);
+        concurrency is clamped to 1–64 (default 8).
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryDataMigrationCommand'
+      responses:
+        '200':
+          description: Created job and its initial status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '502':
+          $ref: '#/components/responses/sourceUnavailable'
+
+  /internal/migration/nexus/repository-data/jobs:
+    get:
+      tags: [Repository data migration]
+      operationId: listRepositoryDataMigrationJobs
+      summary: List recent repository-data migration jobs
+      description: Returns up to 20 recent jobs.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Recent jobs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/migration/nexus/repository-data/jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [Repository data migration]
+      operationId: getRepositoryDataMigrationJob
+      summary: Read a repository-data migration job
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Job status and repository progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '400':
+          description: Job ID is invalid or no matching job exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/migration/nexus/repository-data/jobs/{jobId}/metadata/start:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    post:
+      tags: [Repository data migration]
+      operationId: startRepositoryDataMetadataSync
+      summary: Start or resume metadata discovery for a job
+      description: Triggers the metadata worker and returns the job status read before the trigger.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current job status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '400':
+          description: Job ID is invalid or no matching job exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/migration/nexus/repository-data/jobs/{jobId}/packages/start:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    post:
+      tags: [Repository data migration]
+      operationId: startRepositoryDataPackageSync
+      summary: Enable and start package/blob migration
+      description: Validates the target repositories, enables package migration, and triggers the package worker.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Job status after enabling package migration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '400':
+          description: Job ID is invalid, no matching job exists, or target repositories are invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/migration/nexus/repository-data/jobs/{jobId}/packages/retry-failed:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    post:
+      tags: [Repository data migration]
+      operationId: retryFailedRepositoryDataPackages
+      summary: Retry failed package/blob migrations
+      description: Re-enables package migration, resets failed assets for retry, and triggers the package worker.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Job status after scheduling retries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryDataMigrationStatus'
+        '400':
+          description: Job ID is invalid, no matching job exists, or target repositories are invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: Basic authentication for an account authorized for `nexus:*`.
+  responses:
+    unauthorized:
+      description: Authentication is required.
+    forbidden:
+      description: Authenticated caller is not authorized for `nexus:*`.
+    badRequest:
+      description: Invalid request or migration input.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    sourceUnavailable:
+      description: Source Nexus request failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        status:
+          type: integer
+        error:
+          type: string
+        message:
+          type: string
+    NexusMigrationCommand:
+      type: object
+      required: [sourceBaseUrl]
+      allOf:
+        - anyOf:
+            - required: [sourceUsername]
+            - required: [username]
+        - anyOf:
+            - required: [sourcePassword]
+            - required: [password]
+      description: |
+        Supply sourceUsername/sourcePassword or the legacy username/password
+        aliases. Preflight always runs in non-writing mode; /run always executes
+        migration regardless of the optional dryRun property.
+      properties:
+        sourceBaseUrl:
+          type: string
+          format: uri
+        sourceUsername:
+          type: string
+          minLength: 1
+        sourcePassword:
+          type: string
+          minLength: 1
+          writeOnly: true
+        username:
+          type: string
+          minLength: 1
+          deprecated: true
+          description: Legacy alias for sourceUsername.
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+          deprecated: true
+          description: Legacy alias for sourcePassword.
+        sourceNexusVersion:
+          type: [string, 'null']
+          description: Optional source Nexus version hint.
+        dryRun:
+          type: [boolean, 'null']
+          deprecated: true
+          description: Accepted for compatibility but ignored; the endpoint determines whether writes occur.
+    NexusMigrationPreflight:
+      type: object
+      required:
+        - blobStores
+        - repositories
+        - supportedRepositories
+        - unsupportedRepositories
+        - blobStorePlans
+        - repositoriesToMigrate
+        - unsupported
+        - groupRepositories
+        - proxyRemoteRisks
+        - security
+        - users
+        - passwordResetRequiredUsers
+        - warnings
+        - sourceProfile
+        - migrationPlan
+        - routingRules
+      properties:
+        blobStores:
+          type: integer
+        repositories:
+          type: integer
+        supportedRepositories:
+          type: integer
+        unsupportedRepositories:
+          type: integer
+        blobStorePlans:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlobStoreMigrationPlan'
+        repositoriesToMigrate:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepositoryMigrationPlan'
+        unsupported:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnsupportedRepository'
+        groupRepositories:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupRepositoryMigrationPlan'
+        proxyRemoteRisks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProxyRemoteRisk'
+        security:
+          $ref: '#/components/schemas/NexusSecurityPreflight'
+        users:
+          type: integer
+        passwordResetRequiredUsers:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        sourceProfile:
+          $ref: '#/components/schemas/NexusSourceProfile'
+        migrationPlan:
+          $ref: '#/components/schemas/NexusMigrationPlan'
+        routingRules:
+          $ref: '#/components/schemas/RoutingRuleMigrationPlan'
+    BlobStoreMigrationPlan:
+      type: object
+      properties:
+        sourceName:
+          type: string
+        sourceType:
+          type: string
+        targetName:
+          type: string
+        targetType:
+          type: string
+        targetEndpoint:
+          type: [string, 'null']
+        targetRegion:
+          type: [string, 'null']
+        targetBucket:
+          type: [string, 'null']
+        targetPrefix:
+          type: [string, 'null']
+    RepositoryMigrationPlan:
+      type: object
+      properties:
+        name:
+          type: string
+        format:
+          type: string
+        type:
+          type: string
+        recipe:
+          type: [string, 'null']
+        blobStoreName:
+          type: [string, 'null']
+        online:
+          type: boolean
+        remoteUrl:
+          type: [string, 'null']
+    UnsupportedRepository:
+      type: object
+      properties:
+        name:
+          type: string
+        format:
+          type: [string, 'null']
+        type:
+          type: [string, 'null']
+        reason:
+          type: string
+    GroupRepositoryMigrationPlan:
+      type: object
+      properties:
+        repository:
+          type: string
+        format:
+          type: string
+        members:
+          type: array
+          items:
+            type: string
+    ProxyRemoteRisk:
+      type: object
+      properties:
+        repository:
+          type: string
+        format:
+          type: string
+        remoteUrl:
+          type: [string, 'null']
+        status:
+          type: string
+    NexusSecurityPreflight:
+      type: object
+      properties:
+        contentSelectors:
+          type: integer
+        privileges:
+          type: integer
+        roles:
+          type: integer
+        users:
+          type: integer
+        userRoleMappings:
+          type: integer
+        realms:
+          type: integer
+        apiKeys:
+          type: integer
+        repositoryTargets:
+          type: integer
+        anonymous:
+          oneOf:
+            - $ref: '#/components/schemas/SecurityAnonymousPlan'
+            - type: 'null'
+        userDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityUserPlan'
+        roleDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityRolePlan'
+        userRoleMappingDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityUserRoleMappingPlan'
+        apiKeyDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityApiKeyPlan'
+        contentSelectorDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityContentSelectorPlan'
+        realmOrder:
+          type: array
+          items:
+            type: string
+        userTokens:
+          $ref: '#/components/schemas/NexusUserTokenReport'
+    SecurityAnonymousPlan:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        userSource:
+          type: [string, 'null']
+        userId:
+          type: [string, 'null']
+        realmName:
+          type: [string, 'null']
+    SecurityUserPlan:
+      type: object
+      properties:
+        source:
+          type: string
+        userId:
+          type: string
+        status:
+          type: [string, 'null']
+        email:
+          type: [string, 'null']
+        passwordHashPresent:
+          type: boolean
+    SecurityRolePlan:
+      type: object
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+        name:
+          type: string
+        readOnly:
+          type: boolean
+        privileges:
+          type: array
+          items:
+            type: string
+        childRoles:
+          type: array
+          items:
+            type: string
+    SecurityUserRoleMappingPlan:
+      type: object
+      properties:
+        source:
+          type: string
+        userId:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+    SecurityApiKeyPlan:
+      type: object
+      properties:
+        domain:
+          type: [string, 'null']
+        ownerSource:
+          type: [string, 'null']
+        ownerUserId:
+          type: [string, 'null']
+        displayName:
+          type: [string, 'null']
+        status:
+          type: [string, 'null']
+        rawKeyPresent:
+          type: boolean
+    SecurityContentSelectorPlan:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: [string, 'null']
+        format:
+          type: [string, 'null']
+        expression:
+          type: [string, 'null']
+    NexusUserTokenReport:
+      type: object
+      properties:
+        tokens:
+          type: integer
+        owners:
+          type: array
+          items:
+            type: string
+        legacyTableTokens:
+          type: integer
+        legacyTableOwners:
+          type: array
+          items:
+            type: string
+        legacyTableOwnersUnverified:
+          type: boolean
+        legacyTableUnreadable:
+          type: boolean
+        message:
+          type: [string, 'null']
+    NexusSourceProfile:
+      type: object
+      description: Source capability profile; nested capability details depend on source version and detected repository formats.
+      additionalProperties: true
+      properties:
+        nexusVersion:
+          type: [string, 'null']
+        probedAt:
+          type: [string, 'null']
+          format: date-time
+        scriptApi:
+          type: object
+          additionalProperties: true
+        metadataEngine:
+          type: string
+          enum: [ORIENTDB, DATASTORE_H2, DATASTORE_POSTGRESQL, DATASTORE_UNKNOWN, UNKNOWN]
+        repositoryModel:
+          type: string
+          enum: [ORIENT_BUCKET_ASSET, DATASTORE_CONTENT, REST_RECIPE, UNKNOWN]
+        securityModel:
+          type: string
+          enum: [ORIENT_SECURITY, DATASTORE_SECURITY, REST_WITH_MANUAL_SECRETS, UNKNOWN]
+        blobModel:
+          type: object
+          additionalProperties: true
+        repositories:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        formatCapabilities:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: true
+        warnings:
+          type: array
+          items:
+            type: string
+    NexusMigrationPlan:
+      type: object
+      properties:
+        adapter:
+          type: string
+        profileHash:
+          type: string
+        planHash:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NexusMigrationPlanItem'
+        warnings:
+          type: array
+          items:
+            type: string
+        manualActions:
+          type: array
+          items:
+            type: string
+    NexusMigrationPlanItem:
+      type: object
+      properties:
+        area:
+          type: string
+        name:
+          type: [string, 'null']
+        format:
+          type: [string, 'null']
+        type:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [FULL, CONFIG_ONLY, DATA_ONLY, UNSUPPORTED, NEEDS_MANUAL_ACTION]
+        sourceAdapter:
+          type: [string, 'null']
+        formatAdapter:
+          type: [string, 'null']
+        readMode:
+          type: [string, 'null']
+        writeMode:
+          type: [string, 'null']
+        checksumMode:
+          type: [string, 'null']
+        resumeKey:
+          type: [string, 'null']
+        reasons:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+    RoutingRuleMigrationPlan:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutingRuleDefinition'
+        bindings:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutingRuleBinding'
+        errors:
+          type: array
+          items:
+            type: string
+        checksum:
+          type: string
+    RoutingRuleDefinition:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        mode:
+          type: string
+        matchers:
+          type: array
+          items:
+            type: string
+    RoutingRuleBinding:
+      type: object
+      properties:
+        repository:
+          type: string
+        rule:
+          type: string
+    NexusMigrationResult:
+      type: object
+      required: [jobId, status, dryRun, preflight, config, apiSecurity, passwordResetRequiredUsers, validation]
+      properties:
+        jobId:
+          type: integer
+          format: int64
+        status:
+          type: string
+          description: Completion status; may report validation failures, manual actions, or required password resets.
+        dryRun:
+          type: boolean
+          const: false
+        preflight:
+          $ref: '#/components/schemas/NexusMigrationPreflight'
+        config:
+          $ref: '#/components/schemas/ConfigMigrationCounts'
+        apiSecurity:
+          $ref: '#/components/schemas/SecurityMigrationCounts'
+        passwordResetRequiredUsers:
+          type: array
+          items:
+            type: string
+        validation:
+          $ref: '#/components/schemas/NexusMigrationValidation'
+    ConfigMigrationCounts:
+      type: object
+      properties:
+        blobStores:
+          type: integer
+        repositories:
+          type: integer
+        unsupportedRepositories:
+          type: integer
+        proxyRepositories:
+          type: integer
+        groupRepositories:
+          type: integer
+        routingRules:
+          type: integer
+        routingRuleBindings:
+          type: integer
+    SecurityMigrationCounts:
+      type: object
+      properties:
+        contentSelectors:
+          type: integer
+        privileges:
+          type: integer
+        roles:
+          type: integer
+        users:
+          type: integer
+        userRoleMappings:
+          type: integer
+        realms:
+          type: integer
+        apiKeys:
+          type: integer
+        anonymousConfigs:
+          type: integer
+    NexusMigrationValidation:
+      type: object
+      properties:
+        failed:
+          type: boolean
+        manualActions:
+          type: array
+          items:
+            type: string
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationCheck'
+    ValidationCheck:
+      type: object
+      properties:
+        scope:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [PASS, FAIL, MANUAL, SKIPPED]
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            type: string
+    RepositoryDataMigrationCommand:
+      type: object
+      required: [sourceBaseUrl]
+      allOf:
+        - anyOf:
+            - required: [sourceUsername]
+            - required: [username]
+        - anyOf:
+            - required: [sourcePassword]
+            - required: [password]
+      description: |
+        Supply sourceUsername/sourcePassword or legacy username/password
+        aliases. If no hosted repositories are specified, all supported hosted
+        repositories are selected. Proxy repositories must be explicitly
+        selected as backup proxy repositories.
+      properties:
+        sourceBaseUrl:
+          type: string
+          format: uri
+        sourceUsername:
+          type: string
+          minLength: 1
+        sourcePassword:
+          type: string
+          minLength: 1
+          writeOnly: true
+        username:
+          type: string
+          minLength: 1
+          deprecated: true
+          description: Legacy alias for sourceUsername.
+        password:
+          type: string
+          minLength: 1
+          writeOnly: true
+          deprecated: true
+          description: Legacy alias for sourcePassword.
+        sourceNexusVersion:
+          type: [string, 'null']
+        repositories:
+          type: array
+          items:
+            type: string
+          description: Hosted repository names to include; omitted or empty selects all supported hosted repositories unless repositoryNames is provided.
+        repositoryNames:
+          type: [string, 'null']
+          description: Legacy/comma-or-whitespace-separated hosted repository name list.
+        backupProxyRepositories:
+          type: array
+          items:
+            type: string
+          description: Proxy repositories to explicitly migrate as backup/cache data.
+        backupProxyRepositoryNames:
+          type: [string, 'null']
+          description: Legacy/comma-or-whitespace-separated proxy repository name list.
+        pageSize:
+          type: [integer, 'null']
+          description: Defaults to 1000 and is clamped to 100–5000.
+        concurrency:
+          type: [integer, 'null']
+          description: Defaults to 8 and is clamped to 1–64.
+        checksumValidation:
+          type: [boolean, 'null']
+          default: true
+        metadataSince:
+          type: [string, 'null']
+          format: date-time
+          description: Optional ISO-8601 instant for incremental metadata discovery.
+    RepositoryDataMigrationStatus:
+      type: object
+      required:
+        - jobId
+        - status
+        - startedAt
+        - sourceNexusVersion
+        - sourceBaseUrl
+        - repositories
+        - discoveredAssets
+        - totalAssets
+        - migratedAssets
+        - failedAssets
+        - pendingAssets
+        - packageMigrationEnabled
+        - active
+        - failedRepositories
+        - repositoryJobs
+      properties:
+        jobId:
+          type: integer
+          format: int64
+        status:
+          type: string
+        startedAt:
+          type: [string, 'null']
+          format: date-time
+        sourceNexusVersion:
+          type: [string, 'null']
+        sourceBaseUrl:
+          type: [string, 'null']
+        repositories:
+          type: integer
+        discoveredAssets:
+          type: integer
+          format: int64
+        totalAssets:
+          type: integer
+          format: int64
+        migratedAssets:
+          type: integer
+          format: int64
+        failedAssets:
+          type: integer
+          format: int64
+        pendingAssets:
+          type: integer
+          format: int64
+        packageMigrationEnabled:
+          type: boolean
+        active:
+          type: boolean
+        failedRepositories:
+          type: boolean
+        sourceAdapter:
+          type: [string, 'null']
+        profileHash:
+          type: [string, 'null']
+        planHash:
+          type: [string, 'null']
+        sourceProfile:
+          oneOf:
+            - $ref: '#/components/schemas/NexusSourceProfile'
+            - type: 'null'
+        migrationPlan:
+          oneOf:
+            - $ref: '#/components/schemas/NexusMigrationPlan'
+            - type: 'null'
+        repositoryJobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepositoryDataMigrationRepositoryStatus'
+    RepositoryDataMigrationRepositoryStatus:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        sourceRepositoryName:
+          type: string
+        targetRepositoryName:
+          type: string
+        format:
+          type: string
+        status:
+          type: string
+        cursorPath:
+          type: [string, 'null']
+        totalAssets:
+          type: integer
+          format: int64
+        discoveredAssets:
+          type: integer
+          format: int64
+        migratedAssets:
+          type: integer
+          format: int64
+        failedAssets:
+          type: integer
+          format: int64
+        pendingAssets:
+          type: integer
+          format: int64
+        lastError:
+          type: [string, 'null']

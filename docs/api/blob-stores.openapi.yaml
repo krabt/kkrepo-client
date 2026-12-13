@@ -1,0 +1,530 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Blob Stores Management API
+  version: 1.6.0
+  description: |
+    Management API for the configured S3/OSS, Azure Blob Storage, and File blob
+    stores. Every operation requires an authenticated administrator with the
+    corresponding blob-store privilege. Browser sessions from a signed-in admin
+    UI are also accepted.
+
+    The API never returns stored secrets. Secret fields can be supplied on writes;
+    use the `*Configured` response properties to determine whether a secret exists.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Blob Stores
+    description: Blob-store inventory and configuration
+  - name: Statistics
+    description: Blob-store usage snapshots
+paths:
+  /internal/blob-stores:
+    get:
+      tags: [Blob Stores]
+      summary: List blob stores
+      description: Requires `nexus:blobstores:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Blob stores currently registered in the database
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlobStoresResponse'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    post:
+      tags: [Blob Stores]
+      summary: Create a blob store
+      description: |
+        Requires `nexus:blobstores:create`. The server returns the created view
+        with HTTP 200. Select the backend with `type` (`s3`, `azure`, or `file`);
+        omitted `type` uses the S3 path. S3 requires `endpoint` and `bucket`.
+        Azure requires `bucket` or `container` and a valid effective account
+        configuration; per-store fields or node defaults may provide the account
+        name and endpoint. File stores require `path` and may be disabled by
+        server policy. Secret handling depends on the selected backend and
+        credential mode; see the property descriptions below.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBlobStoreRequest'
+      responses:
+        '200':
+          description: Blob store created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlobStoreView'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          description: A blob store with this name already exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagementError'
+
+  /internal/blob-stores/statistics/usage:
+    get:
+      tags: [Statistics]
+      summary: Read blob-store usage snapshots
+      description: |
+        Requires `nexus:blobstores:read`. Reads a cached database inventory
+        snapshot; it does not probe object storage. Usage quantities are decimal
+        strings so large counts and byte totals are not rounded by JavaScript.
+        The snapshot is rebuildable and may be up to `maxAgeSeconds` old.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Usage values keyed by blob-store ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlobStoreUsageSnapshot'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/blob-stores/{id}:
+    parameters:
+      - $ref: '#/components/parameters/blobStoreId'
+    put:
+      tags: [Blob Stores]
+      summary: Update a blob store
+      description: |
+        Requires `nexus:blobstores:update`. The server returns the updated view
+        with HTTP 200. This is a PUT request, not a generic partial update:
+
+        - For S3/OSS, include the required `endpoint` and `bucket`. Blank or
+          omitted credentials retain existing values; explicitly setting
+          `credentialSource` to `default` clears S3 key attributes.
+        - For Azure, omitted configuration fields retain their stored values;
+          explicitly blank non-secret fields clear them. Blank or omitted
+          `accountKey` and `sasToken` retain saved secrets.
+        - For File, omitting `path` retains the saved path.
+
+        When changing backend type, include the fields required by the new
+        backend. Settings not used by the selected Azure credential mode are
+        cleared.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBlobStoreRequest'
+      responses:
+        '200':
+          description: Blob store updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlobStoreView'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+    delete:
+      tags: [Blob Stores]
+      summary: Delete an empty, unreferenced blob store
+      description: |
+        Requires `nexus:blobstores:delete`. A store can be deleted only when no
+        repository references it and it has no registered blobs (including
+        pending deletions) or active upload sessions.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Blob store deleted
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          description: The store is referenced, contains registered blobs, or has active uploads.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagementError'
+
+  /internal/blob-stores/{id}/check:
+    parameters:
+      - $ref: '#/components/parameters/blobStoreId'
+    post:
+      tags: [Blob Stores]
+      summary: Probe blob-store read and write access
+      description: |
+        Requires `nexus:blobstores:update`. Performs a read/write probe using the
+        selected backend. A failed probe is returned as HTTP 200 with `ok: false`;
+        inspect the result fields rather than treating HTTP success as a healthy
+        store.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Probe completed, whether or not it succeeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlobStoreProbeResult'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication for an administrator account.
+  parameters:
+    blobStoreId:
+      name: id
+      in: path
+      required: true
+      description: Database ID of the blob store.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  responses:
+    unauthorized:
+      description: Authentication is required.
+      headers:
+        WWW-Authenticate:
+          description: Basic authentication challenge, when applicable.
+          schema:
+            type: string
+    forbidden:
+      description: Authenticated caller does not have the required blob-store privilege.
+    notFound:
+      description: Blob store not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ManagementError'
+    managementError:
+      description: Invalid configuration or backend-specific validation failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ManagementError'
+  schemas:
+    CreateBlobStoreRequest:
+      allOf:
+        - $ref: '#/components/schemas/BlobStoreRequestFields'
+        - type: object
+          required: [name]
+      description: |
+        Configuration for one backend. For S3, `type` may be omitted and
+        `endpoint` and `bucket` are required. For Azure, `type: azure` is
+        required; `bucket` or `container` and a valid effective account
+        configuration are needed (per-store values or node defaults). For File,
+        use `type: file` and provide `path`.
+    UpdateBlobStoreRequest:
+      allOf:
+        - $ref: '#/components/schemas/BlobStoreRequestFields'
+      description: |
+        Backend configuration update. Fields are interpreted according to the
+        currently stored and requested backend; see the PUT operation for
+        omission and secret-retention behavior.
+    BlobStoreRequestFields:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Required when creating. The name is immutable on update.
+        type:
+          type: string
+          enum: [s3, azure, file]
+          default: s3
+          description: Backend type. Omitted on create selects the S3 configuration path.
+        engine:
+          type: string
+          enum: [aws-s3, oss-native, azure, file]
+          description: |
+            S3 engine (`aws-s3` or Aliyun OSS Native SDK `oss-native`). Azure and
+            File use their matching engine identifiers. For Azure, `type` is the
+            canonical backend selector.
+        endpoint:
+          type: [string, 'null']
+          description: |
+            S3-compatible service endpoint, or an optional Azure Blob service URL.
+            S3 create/update requires a non-empty endpoint. Azure may derive it
+            from `accountName`.
+        region:
+          type: [string, 'null']
+          description: S3 region. If omitted or blank, the configured node default is used.
+        bucket:
+          type: [string, 'null']
+          description: |
+            S3 bucket or Azure container. Required for S3; for Azure, either this
+            or `container` may name the container.
+        container:
+          type: string
+          description: Azure alias for `bucket`.
+        prefix:
+          type: string
+          description: Object key prefix. Defaults to empty; an empty Azure prefix is not inherited.
+        path:
+          type: string
+          description: Required path for File stores. File storage is intended for development/testing unless explicitly enabled for production.
+        accessKey:
+          type: string
+          writeOnly: true
+          description: S3/OSS access key. `oss-native` requires static credentials.
+        secretKey:
+          type: string
+          writeOnly: true
+          description: S3/OSS secret key.
+        credentialSource:
+          type: string
+          enum: [default, static]
+          description: |
+            S3/OSS credential mode. `default` selects the AWS SDK default chain
+            and is not supported by `oss-native`; `static` requires a complete
+            access/secret key pair. On update, blank or omitted key values retain
+            their saved values.
+        pathStyleAccess:
+          type: boolean
+          description: S3 path-style addressing preference.
+        multipartThresholdBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: S3/OSS multipart threshold in bytes.
+        multipartPartSizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: S3/OSS multipart part size in bytes.
+        multipartConcurrency:
+          type: integer
+          description: S3/OSS multipart upload concurrency; values below the supported minimum are normalized.
+        accountName:
+          type: string
+          description: Azure storage account name; used to derive the endpoint when endpoint is blank.
+        credentialType:
+          type: string
+          enum: [default, managed-identity, workload-identity, account-key, sas]
+          description: Azure credential mode. An omitted value retains the current mode on update or uses the node default on create.
+        accountKey:
+          type: string
+          writeOnly: true
+          description: Azure storage account key, used only with credentialType `account-key`.
+        sasToken:
+          type: string
+          writeOnly: true
+          description: Azure SAS token, used only with credentialType `sas`.
+        clientId:
+          type: string
+          description: Azure client ID for a user-assigned managed identity or workload identity.
+        tenantId:
+          type: string
+          description: Azure tenant ID for credential modes that use tenant configuration.
+        tokenFilePath:
+          type: string
+          description: Projected token file path for `workload-identity`.
+        authorityHost:
+          type: string
+          description: Azure authority host for credential modes that use tenant configuration.
+    BlobStoresResponse:
+      type: object
+      required: [stores]
+      properties:
+        stores:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlobStoreView'
+    BlobStoreView:
+      type: object
+      properties:
+        id:
+          type: [integer, 'null']
+          format: int64
+        name:
+          type: string
+        type:
+          type: string
+          enum: [s3, azure, file]
+        engine:
+          type: string
+          enum: [aws-s3, oss-native, azure, file]
+        state:
+          type: string
+          description: Backend-reported lifecycle/health state.
+        endpoint:
+          type: [string, 'null']
+        region:
+          type: [string, 'null']
+        bucket:
+          type: [string, 'null']
+        prefix:
+          type: [string, 'null']
+        path:
+          type: string
+          description: Configured filesystem path for File stores; empty for other backends.
+        resolvedPath:
+          type: string
+          description: Resolved File store path when available.
+        pathStyleAccess:
+          type: boolean
+        multipartThresholdBytes:
+          type: integer
+          format: int64
+        multipartPartSizeBytes:
+          type: integer
+          format: int64
+        multipartConcurrency:
+          type: integer
+        configured:
+          type: boolean
+        source:
+          type: string
+          description: Record source, currently `database`.
+        bucketExists:
+          type: boolean
+        objectCount:
+          type: integer
+          format: int64
+        totalSize:
+          type: integer
+          format: int64
+        accessKey:
+          type: string
+          description: Always empty; secret values are never returned.
+        accessKeyConfigured:
+          type: boolean
+        secretConfigured:
+          type: boolean
+        message:
+          type: string
+          description: Backend status or diagnostic message.
+        credentialSource:
+          type: string
+          description: Effective credential mode. Empty for File stores.
+        accountName:
+          type: string
+        clientId:
+          type: string
+        tenantId:
+          type: string
+        tokenFilePath:
+          type: string
+        accountKeyConfigured:
+          type: boolean
+        sasTokenConfigured:
+          type: boolean
+    BlobStoreUsageSnapshot:
+      type: object
+      required: [usage, calculatedAt, maxAgeSeconds]
+      properties:
+        usage:
+          type: object
+          description: Map keyed by decimal blob-store ID.
+          additionalProperties:
+            $ref: '#/components/schemas/BlobStoreUsage'
+        calculatedAt:
+          type: string
+          format: date-time
+        maxAgeSeconds:
+          type: integer
+          format: int64
+    BlobStoreUsage:
+      type: object
+      required: [blobCount, totalBytes, pendingDeletionCount, pendingDeletionBytes]
+      properties:
+        blobCount:
+          type: string
+          pattern: '^[0-9]+$'
+        totalBytes:
+          type: string
+          pattern: '^[0-9]+$'
+        pendingDeletionCount:
+          type: string
+          pattern: '^[0-9]+$'
+        pendingDeletionBytes:
+          type: string
+          pattern: '^[0-9]+$'
+    BlobStoreProbeResult:
+      type: object
+      required: [ok, objectKey, message, summary]
+      properties:
+        ok:
+          type: boolean
+        objectKey:
+          type: [string, 'null']
+        message:
+          type: [string, 'null']
+        summary:
+          $ref: '#/components/schemas/BlobStoreSummary'
+    BlobStoreSummary:
+      type: object
+      required:
+        - name
+        - endpoint
+        - region
+        - bucket
+        - path
+        - resolvedPath
+        - state
+        - bucketExists
+        - objectCount
+        - totalSize
+        - message
+      properties:
+        name:
+          type: string
+        endpoint:
+          type: [string, 'null']
+        region:
+          type: [string, 'null']
+        bucket:
+          type: [string, 'null']
+        path:
+          type: [string, 'null']
+        resolvedPath:
+          type: [string, 'null']
+        state:
+          type: [string, 'null']
+        bucketExists:
+          type: boolean
+        objectCount:
+          type: integer
+          format: int64
+        totalSize:
+          type: integer
+          format: int64
+        message:
+          type: [string, 'null']
+    ManagementError:
+      type: object
+      properties:
+        message:
+          type: string

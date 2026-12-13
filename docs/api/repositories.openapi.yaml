@@ -1,0 +1,1450 @@
+openapi: 3.1.0
+info:
+  title: kkRepo Repository Management API
+  version: 1.6.0
+  description: |
+    kkRepo-specific management API for repository inventory, configuration,
+    format operations, and repository usage statistics. This is separate from
+    Nexus `/service/rest/v1/repositories` routes.
+
+    All endpoints require an authenticated user except `GET /internal/repositories`,
+    which can return the repositories visible to the current or anonymous user.
+    Management operations also require the applicable repository-admin privilege.
+    Basic authentication and an existing signed-in admin session are supported.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: Repositories
+    description: Repository catalog and configuration
+  - name: Format operations
+    description: APT, Alpine, Conan, and R repository operations
+  - name: Statistics
+    description: Repository asset usage snapshots
+paths:
+  /internal/repositories:
+    get:
+      tags: [Repositories]
+      operationId: listRepositories
+      summary: List visible repositories
+      description: |
+        Returns repositories visible to the caller. With no authenticated or
+        anonymous subject, the response is an empty array. `purpose=admin`
+        requests the administrator inventory, filtered by repository-admin read
+        permissions.
+      parameters:
+        - name: purpose
+          in: query
+          required: false
+          schema:
+            type: string
+          description: The value `admin` selects the administrator inventory; other values use browse visibility.
+      security:
+        - basicAuth: []
+        - {}
+      responses:
+        '200':
+          description: Visible repositories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepositoryView'
+    post:
+      tags: [Repositories]
+      operationId: createRepository
+      summary: Create a repository
+      description: Requires authentication and the repository-admin add permission for the recipe's format.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRepositoryRequest'
+      responses:
+        '201':
+          description: Repository created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/managementError'
+
+  /internal/repositories/uploadable:
+    get:
+      tags: [Repositories]
+      operationId: listUploadableRepositories
+      summary: List repositories available for component uploads
+      description: Requires authentication; results include online hosted repositories except Git LFS that the caller can edit.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Uploadable repositories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepositoryView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/repositories/recipes:
+    get:
+      tags: [Repositories]
+      operationId: listRepositoryRecipes
+      summary: List supported repository recipes
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Supported format/type recipe combinations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RepositoryRecipe'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/repositories/conan/defaults:
+    get:
+      tags: [Repositories]
+      operationId: getConanDefaults
+      summary: Read default Conan manifest limits
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current non-secret Conan defaults
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConanSettings'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/repositories/statistics/usage:
+    get:
+      tags: [Statistics]
+      operationId: getRepositoryUsage
+      summary: Read repository usage snapshots
+      description: |
+        Requires authentication. Repository-admin read permissions filter the
+        included repositories. Usage quantities are decimal strings so large
+        counts and byte totals are not rounded by JavaScript. The snapshot is
+        rebuildable and may be up to `maxAgeSeconds` old.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Usage values keyed by repository ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryUsageSnapshot'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/repositories/{name}:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Repositories]
+      operationId: getRepository
+      summary: Get a repository
+      description: Requires authentication and repository-admin read permission.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Repository configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+    put:
+      tags: [Repositories]
+      operationId: updateRepository
+      summary: Update repository configuration
+      description: |
+        Requires authentication and repository-admin edit permission. This body
+        is merged with the existing configuration; omitted nullable fields and
+        omitted format sections generally retain their current values. Repository
+        name and recipe are not changed through this endpoint.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRepositoryRequest'
+      responses:
+        '200':
+          description: Updated repository configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/managementError'
+    delete:
+      tags: [Repositories]
+      operationId: deleteRepository
+      summary: Delete a repository
+      description: Requires authentication and repository-admin delete permission.
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Repository deleted
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/managementError'
+
+  /internal/repositories/{name}/members:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    put:
+      tags: [Repositories]
+      operationId: replaceRepositoryMembers
+      summary: Replace group repository members
+      description: Requires authentication and repository-admin edit permission. Members must be compatible with the group format.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MembersRequest'
+      responses:
+        '200':
+          description: Updated group repository
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositoryView'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/repositories/{name}/outbound-proxy:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    put:
+      tags: [Repositories]
+      operationId: updateRepositoryOutboundProxy
+      summary: Set a proxy repository's outbound proxy mode
+      description: Requires authentication and repository-admin edit permission. `expectedMode` can prevent overwriting a concurrently changed mode.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryOutboundProxyCommand'
+      responses:
+        '204':
+          description: Outbound proxy mode updated
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '409':
+          $ref: '#/components/responses/managementError'
+
+  /internal/repositories/outbound-proxy/batch:
+    put:
+      tags: [Repositories]
+      operationId: setRepositoryOutboundProxyModes
+      summary: Set outbound proxy modes for multiple repositories
+      description: Requires authentication and edit permission for each repository. Accepts 1 to 500 repository-name/mode pairs.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              maxProperties: 500
+              additionalProperties:
+                $ref: '#/components/schemas/OutboundProxyMode'
+            example:
+              npm-proxy: INHERIT
+              maven-proxy: DIRECT
+      responses:
+        '204':
+          description: Modes updated
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/repositories/{name}/outbound-proxy/test:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    post:
+      tags: [Repositories]
+      operationId: testRepositoryOutboundProxy
+      summary: Test outbound proxy connectivity for a repository
+      description: Requires authentication and repository-admin read permission. Only eligible proxy repositories can be tested.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutboundProxyTestCommand'
+      responses:
+        '200':
+          description: Probe outcome
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboundProxyProbeResult'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+
+  /internal/repositories/{name}/apt/status:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Format operations]
+      operationId: getAptRepositoryStatus
+      summary: Get APT repository publication status
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Published suites, signing key, and proxy distribution status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AptRepositoryStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: APT repository service is unavailable.
+
+  /internal/repositories/{name}/apt/rebuild:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    post:
+      tags: [Format operations]
+      operationId: rebuildAptRepository
+      summary: Rebuild APT repository metadata
+      description: Requires authentication and repository-admin edit permission. The optional distribution limits the rebuild.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AptRebuildRequest'
+      responses:
+        '204':
+          description: Rebuild completed
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: APT repository service is unavailable.
+
+  /internal/repositories/{name}/apt/signing-key:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    put:
+      tags: [Format operations]
+      operationId: rotateAptSigningKey
+      summary: Import or generate an APT signing key
+      description: "Provide `generate: true` or a `privateKey`, but not both."
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AptSigningKeyRequest'
+      responses:
+        '200':
+          description: Active signing key metadata; private key material is not returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AptKeyStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: APT repository service is unavailable.
+
+  /internal/repositories/{name}/conan/status:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Format operations]
+      operationId: getConanRepositoryStatus
+      summary: Get Conan repository status
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Conan registry counters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConanRepositoryStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: Conan repository service is unavailable.
+
+  /internal/repositories/{name}/alpine/status:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Format operations]
+      operationId: getAlpineRepositoryStatus
+      summary: Get Alpine repository publication status
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Namespace, signing key, and proxy verification status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlpineRepositoryStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: Alpine repository service is unavailable.
+
+  /internal/repositories/{name}/alpine/rebuild:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    post:
+      tags: [Format operations]
+      operationId: rebuildAlpineRepository
+      summary: Rebuild Alpine repository metadata
+      description: Requires a non-empty namespace and repository-admin edit permission.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlpineRebuildRequest'
+      responses:
+        '204':
+          description: Rebuild completed
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: Alpine repository service is unavailable.
+
+  /internal/repositories/{name}/alpine/signing-key:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    put:
+      tags: [Format operations]
+      operationId: rotateAlpineSigningKey
+      summary: Import or generate an Alpine signing key
+      description: "Provide exactly one of `generate: true` or `privateKey`."
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlpineSigningKeyRequest'
+      responses:
+        '200':
+          description: Active signing key metadata; private key material is not returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlpineKeyStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: Alpine repository service is unavailable.
+
+  /internal/repositories/{name}/alpine/public-key:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Format operations]
+      operationId: getAlpinePublicKey
+      summary: Download the active Alpine public key
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Public key bytes in the format returned by the repository service
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: Alpine repository service is unavailable.
+
+  /internal/repositories/{name}/r/status:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    get:
+      tags: [Format operations]
+      operationId: getRRepositoryStatus
+      summary: Get R repository index status
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Hosted namespace and proxy projection status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RRepositoryStatus'
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: R repository service is unavailable.
+
+  /internal/repositories/{name}/r/rebuild:
+    parameters:
+      - $ref: '#/components/parameters/repositoryName'
+    post:
+      tags: [Format operations]
+      operationId: rebuildRRepository
+      summary: Rebuild R repository indexes
+      security:
+        - basicAuth: []
+      responses:
+        '204':
+          description: Rebuild completed
+        '400':
+          $ref: '#/components/responses/managementError'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '503':
+          description: R repository service is unavailable.
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication for an authorized kkRepo account.
+  parameters:
+    repositoryName:
+      name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$'
+  responses:
+    unauthorized:
+      description: Authentication is required.
+      headers:
+        WWW-Authenticate:
+          description: Basic authentication challenge, when applicable.
+          schema:
+            type: string
+    forbidden:
+      description: Authenticated caller lacks the required permission.
+    notFound:
+      description: Repository not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ManagementError'
+    managementError:
+      description: Invalid request or repository configuration.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ManagementError'
+  schemas:
+    ManagementError:
+      type: object
+      properties:
+        message:
+          type: string
+    RepositoryRecipe:
+      type: object
+      required: [name, format, type]
+      properties:
+        name:
+          type: string
+          description: Recipe identifier accepted by repository create.
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        type:
+          $ref: '#/components/schemas/RepositoryType'
+    RepositoryFormat:
+      type: string
+      enum:
+        - maven2
+        - npm
+        - ohpm
+        - pypi
+        - cargo
+        - pub
+        - composer
+        - go
+        - helm
+        - docker
+        - nuget
+        - rubygems
+        - yum
+        - terraform
+        - swift
+        - ansiblegalaxy
+        - conda
+        - conan
+        - apt
+        - alpine
+        - r
+        - huggingface
+        - gitlfs
+        - raw
+    RepositoryType:
+      type: string
+      enum: [HOSTED, PROXY, GROUP]
+    CreateRepositoryRequest:
+      type: object
+      required: [name, recipe, blobStoreName]
+      properties:
+        name:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$'
+        recipe:
+          type: string
+          description: Must match a recipe returned by GET /internal/repositories/recipes.
+        online:
+          type: boolean
+          default: true
+        blobStoreName:
+          type: string
+        strictContentTypeValidation:
+          type: boolean
+          default: true
+        hosted:
+          $ref: '#/components/schemas/HostedSettings'
+          description: Required when the selected recipe is hosted.
+        proxy:
+          $ref: '#/components/schemas/ProxySettingsRequest'
+          description: Required when the selected recipe is a proxy.
+        raw:
+          $ref: '#/components/schemas/RawSettings'
+        docker:
+          $ref: '#/components/schemas/DockerSettings'
+        cargo:
+          $ref: '#/components/schemas/CargoSettings'
+        group:
+          $ref: '#/components/schemas/GroupSettings'
+        apt:
+          $ref: '#/components/schemas/AptSettings'
+        alpine:
+          $ref: '#/components/schemas/AlpineSettings'
+        pypi:
+          $ref: '#/components/schemas/PypiSettings'
+        yum:
+          $ref: '#/components/schemas/YumSettings'
+        conan:
+          $ref: '#/components/schemas/ConanSettings'
+        routingRuleName:
+          type: string
+          description: Routing rule to bind to a proxy repository. `routingRule` is accepted as an alias.
+    UpdateRepositoryRequest:
+      type: object
+      properties:
+        online:
+          type: boolean
+        blobStoreName:
+          type: string
+          description: Must remain the repository's existing blob store.
+        strictContentTypeValidation:
+          type: boolean
+        hosted:
+          $ref: '#/components/schemas/HostedSettings'
+          description: Optional partial update for hosted settings.
+        proxy:
+          $ref: '#/components/schemas/ProxySettingsRequest'
+          description: Optional partial update for proxy settings.
+        raw:
+          $ref: '#/components/schemas/RawSettings'
+        docker:
+          $ref: '#/components/schemas/DockerSettings'
+        cargo:
+          $ref: '#/components/schemas/CargoSettings'
+        group:
+          $ref: '#/components/schemas/GroupSettings'
+        apt:
+          $ref: '#/components/schemas/AptSettings'
+        alpine:
+          $ref: '#/components/schemas/AlpineSettings'
+        pypi:
+          $ref: '#/components/schemas/PypiSettings'
+        yum:
+          $ref: '#/components/schemas/YumSettings'
+        conan:
+          $ref: '#/components/schemas/ConanSettings'
+        routingRuleName:
+          type: string
+          description: "`routingRule` is accepted as an alias."
+    RepositoryView:
+      type: object
+      required: [id, name, recipe, format, type, online, strictContentTypeValidation, url]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        recipe:
+          type: string
+        format:
+          $ref: '#/components/schemas/RepositoryFormat'
+        type:
+          $ref: '#/components/schemas/RepositoryType'
+        online:
+          type: boolean
+        blobStoreName:
+          type: [string, 'null']
+        strictContentTypeValidation:
+          type: boolean
+        url:
+          type: string
+          format: uri-reference
+        hosted:
+          anyOf:
+            - $ref: '#/components/schemas/HostedSettings'
+            - type: 'null'
+        proxy:
+          anyOf:
+            - $ref: '#/components/schemas/ProxySettingsView'
+            - type: 'null'
+        raw:
+          anyOf:
+            - $ref: '#/components/schemas/RawSettings'
+            - type: 'null'
+        docker:
+          anyOf:
+            - $ref: '#/components/schemas/DockerSettings'
+            - type: 'null'
+        cargo:
+          anyOf:
+            - $ref: '#/components/schemas/CargoSettings'
+            - type: 'null'
+        group:
+          anyOf:
+            - $ref: '#/components/schemas/GroupSettings'
+            - type: 'null'
+        apt:
+          anyOf:
+            - $ref: '#/components/schemas/AptSettings'
+            - type: 'null'
+        alpine:
+          anyOf:
+            - $ref: '#/components/schemas/AlpineSettings'
+            - type: 'null'
+        pypi:
+          anyOf:
+            - $ref: '#/components/schemas/PypiSettings'
+            - type: 'null'
+        yum:
+          anyOf:
+            - $ref: '#/components/schemas/YumSettings'
+            - type: 'null'
+        conan:
+          anyOf:
+            - $ref: '#/components/schemas/ConanSettings'
+            - type: 'null'
+        routingRuleName:
+          type: [string, 'null']
+    HostedSettings:
+      type: object
+      properties:
+        writePolicy:
+          type: string
+          enum: [ALLOW, ALLOW_ONCE, DENY]
+        versionPolicy:
+          type: string
+          enum: [RELEASE, SNAPSHOT, MIXED]
+        layoutPolicy:
+          type: string
+          enum: [STRICT, PERMISSIVE]
+    ProxySettingsRequest:
+      type: object
+      properties:
+        remoteUrl:
+          type: string
+          format: uri
+        contentMaxAgeMinutes:
+          type: integer
+        metadataMaxAgeMinutes:
+          type: integer
+        autoBlock:
+          type: boolean
+        remoteUsername:
+          type: string
+        remotePassword:
+          type: string
+          writeOnly: true
+        remotePasswordConfigured:
+          type: boolean
+          description: On update, false explicitly clears the stored password.
+        remoteBearerToken:
+          type: string
+          writeOnly: true
+        remoteBearerTokenConfigured:
+          type: boolean
+          description: On update, false explicitly clears the stored bearer token.
+        outboundProxyType:
+          type: string
+          enum: [HTTP, SOCKS]
+        outboundProxyHost:
+          type: string
+        outboundProxyPort:
+          type: integer
+        outboundProxyUsername:
+          type: string
+        outboundProxyPassword:
+          type: string
+          writeOnly: true
+        outboundProxyPasswordConfigured:
+          type: boolean
+          description: On update, false explicitly clears the stored password.
+        minimumReleaseAgeMinutes:
+          type: integer
+        allowedRedirectHosts:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+        remoteAuthenticationType:
+          type: string
+        remoteNtlmDomain:
+          type: string
+        remoteNtlmHost:
+          type: string
+        streamingEnabled:
+          type: boolean
+        outboundProxyMode:
+          $ref: '#/components/schemas/OutboundProxyMode'
+        blockOutboundConnections:
+          type: boolean
+    ProxySettingsView:
+      type: object
+      description: Password and bearer-token fields are returned as null; use configured flags to detect stored secrets.
+      properties:
+        remoteUrl:
+          type: [string, 'null']
+          format: uri
+        contentMaxAgeMinutes:
+          type: [integer, 'null']
+        metadataMaxAgeMinutes:
+          type: [integer, 'null']
+        autoBlock:
+          type: [boolean, 'null']
+        remoteUsername:
+          type: [string, 'null']
+        remotePassword:
+          type: [string, 'null']
+        remotePasswordConfigured:
+          type: [boolean, 'null']
+        remoteBearerToken:
+          type: [string, 'null']
+        remoteBearerTokenConfigured:
+          type: [boolean, 'null']
+        outboundProxyType:
+          type: [string, 'null']
+        outboundProxyHost:
+          type: [string, 'null']
+        outboundProxyPort:
+          type: [integer, 'null']
+        outboundProxyUsername:
+          type: [string, 'null']
+        outboundProxyPassword:
+          type: [string, 'null']
+        outboundProxyPasswordConfigured:
+          type: [boolean, 'null']
+        minimumReleaseAgeMinutes:
+          type: [integer, 'null']
+        allowedRedirectHosts:
+          type: [array, 'null']
+          items:
+            type: string
+        remoteAuthenticationType:
+          type: [string, 'null']
+        remoteNtlmDomain:
+          type: [string, 'null']
+        remoteNtlmHost:
+          type: [string, 'null']
+        streamingEnabled:
+          type: [boolean, 'null']
+        outboundProxyMode:
+          anyOf:
+            - $ref: '#/components/schemas/OutboundProxyMode'
+            - type: 'null'
+        blockOutboundConnections:
+          type: [boolean, 'null']
+    RawSettings:
+      type: object
+      properties:
+        contentDisposition:
+          type: string
+          enum: [INLINE, ATTACHMENT]
+    DockerSettings:
+      type: object
+      properties:
+        connectorEnabled:
+          type: boolean
+        connectorPort:
+          type: integer
+        connectorPublicUrl:
+          type: string
+          format: uri
+        httpsConnectorEnabled:
+          type: boolean
+        httpsConnectorPort:
+          type: integer
+        tlsBundle:
+          type: string
+    CargoSettings:
+      type: object
+      properties:
+        requireAuthentication:
+          type: boolean
+    GroupSettings:
+      type: object
+      properties:
+        memberNames:
+          type: array
+          items:
+            type: string
+    AptSettings:
+      type: object
+      properties:
+        distribution:
+          type: string
+        component:
+          type: string
+        architectures:
+          type: array
+          items:
+            type: string
+        flat:
+          type: boolean
+        enforceDistribution:
+          type: boolean
+        metadataMode:
+          type: string
+        validUntilDays:
+          type: integer
+        origin:
+          type: string
+        label:
+          type: string
+    AlpineSettings:
+      type: object
+      properties:
+        distributions:
+          type: array
+          items:
+            type: string
+        channels:
+          type: array
+          items:
+            type: string
+        architectures:
+          type: array
+          items:
+            type: string
+        metadataMode:
+          type: string
+        verifyUpstreamSignatures:
+          type: boolean
+        staleIfError:
+          type: boolean
+        keyFilename:
+          type: string
+        signatureType:
+          type: string
+        description:
+          type: string
+        upstreamPublicKeys:
+          type: array
+          items:
+            type: string
+    PypiSettings:
+      type: object
+      properties:
+        indexPath:
+          type: string
+    YumSettings:
+      type: object
+      properties:
+        repodataDepth:
+          type: integer
+    ConanSettings:
+      type: object
+      description: When supplied, both overrides are replaced; null fields inherit server defaults.
+      properties:
+        manifestMaxEntries:
+          type: integer
+        manifestMaxBytes:
+          type: integer
+    OutboundProxyMode:
+      type: string
+      enum: [DIRECT, INHERIT, OVERRIDE]
+    MembersRequest:
+      type: object
+      properties:
+        memberNames:
+          type: [array, 'null']
+          items:
+            type: string
+    RepositoryOutboundProxyCommand:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          $ref: '#/components/schemas/OutboundProxyMode'
+        type:
+          type: string
+          enum: [HTTP, SOCKS]
+        host:
+          type: string
+        port:
+          type: integer
+        username:
+          type: string
+        password:
+          type: string
+          writeOnly: true
+        clearPassword:
+          type: boolean
+        expectedMode:
+          $ref: '#/components/schemas/OutboundProxyMode'
+    OutboundProxyTestCommand:
+      type: object
+      description: >-
+        Candidate system outbound proxy settings to use for this probe; revision
+        must match the current system settings.
+      required: [revision]
+      properties:
+        revision:
+          type: [integer, 'null']
+          format: int64
+        enabled:
+          type: boolean
+        type:
+          anyOf:
+            - type: string
+              enum: [HTTP, SOCKS]
+            - type: 'null'
+        host:
+          type: [string, 'null']
+        port:
+          type: [integer, 'null']
+        username:
+          type: [string, 'null']
+        password:
+          type: [string, 'null']
+          writeOnly: true
+        clearPassword:
+          type: boolean
+        bypassHosts:
+          type: [array, 'null']
+          maxItems: 100
+          items:
+            type: string
+    OutboundProxyProbeResult:
+      type: object
+      required: [outcome, proxied]
+      properties:
+        outcome:
+          type: string
+        status:
+          type: [integer, 'null']
+        proxied:
+          type: boolean
+    AptRebuildRequest:
+      type: object
+      properties:
+        distribution:
+          type: string
+    AptSigningKeyRequest:
+      type: object
+      properties:
+        privateKey:
+          type: string
+          writeOnly: true
+        passphrase:
+          type: string
+          writeOnly: true
+        generate:
+          type: boolean
+    AptRepositoryStatus:
+      type: object
+      properties:
+        suites:
+          type: array
+          items:
+            $ref: '#/components/schemas/AptSuiteStatus'
+        activeKey:
+          anyOf:
+            - $ref: '#/components/schemas/AptKeyStatus'
+            - type: 'null'
+        proxyDistributions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AptProxyStatus'
+    AptSuiteStatus:
+      type: object
+      properties:
+        distribution:
+          type: string
+        desiredRevision:
+          type: integer
+          format: int64
+        publishedRevision:
+          type: integer
+          format: int64
+        signingKeyRevision:
+          type: integer
+        lastPublishedAt:
+          type: [string, 'null']
+          format: date-time
+        lastError:
+          type: [string, 'null']
+        lastErrorAt:
+          type: [string, 'null']
+          format: date-time
+    AptKeyStatus:
+      type: object
+      properties:
+        revision:
+          type: integer
+        keyId:
+          type: string
+        fingerprint:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AptProxyStatus:
+      type: object
+      properties:
+        distribution:
+          type: string
+        releaseIdentity:
+          type: string
+        indexCount:
+          type: integer
+        signatureVerified:
+          type: boolean
+        observedAt:
+          type: string
+          format: date-time
+    ConanRepositoryStatus:
+      type: object
+      properties:
+        repositoryRevision:
+          type: integer
+          format: int64
+        recipes:
+          type: integer
+          format: int64
+        recipeRevisions:
+          type: integer
+          format: int64
+        packages:
+          type: integer
+          format: int64
+        packageRevisions:
+          type: integer
+          format: int64
+        committedFiles:
+          type: integer
+          format: int64
+        openUploadSessions:
+          type: integer
+          format: int64
+        cachedProxyFiles:
+          type: integer
+          format: int64
+    AlpineRebuildRequest:
+      type: object
+      required: [namespace]
+      properties:
+        namespace:
+          type: string
+    AlpineSigningKeyRequest:
+      type: object
+      properties:
+        privateKey:
+          type: string
+          writeOnly: true
+        keyFilename:
+          type: string
+        signatureType:
+          type: string
+        generate:
+          type: boolean
+    AlpineRepositoryStatus:
+      type: object
+      properties:
+        namespaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlpineNamespaceStatus'
+        activeKey:
+          anyOf:
+            - $ref: '#/components/schemas/AlpineKeyStatus'
+            - type: 'null'
+        proxyNamespaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlpineProxyStatus'
+    AlpineNamespaceStatus:
+      type: object
+      properties:
+        namespace:
+          type: string
+        desiredRevision:
+          type: integer
+          format: int64
+        publishedRevision:
+          type: integer
+          format: int64
+        signingKeyRevision:
+          type: integer
+        lastPublishedAt:
+          type: [string, 'null']
+          format: date-time
+        lastError:
+          type: [string, 'null']
+        lastErrorAt:
+          type: [string, 'null']
+          format: date-time
+    AlpineKeyStatus:
+      type: object
+      properties:
+        revision:
+          type: integer
+        filename:
+          type: string
+        fingerprint:
+          type: string
+        signatureType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AlpineProxyStatus:
+      type: object
+      properties:
+        namespace:
+          type: string
+        indexIdentity:
+          type: string
+        signatureVerified:
+          type: boolean
+        observedAt:
+          type: string
+          format: date-time
+    RRepositoryStatus:
+      type: object
+      properties:
+        namespaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/RNamespaceStatus'
+        proxyNamespaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/RProxyStatus'
+    RNamespaceStatus:
+      type: object
+      properties:
+        namespace:
+          type: string
+        desiredRevision:
+          type: integer
+          format: int64
+        publishedRevision:
+          type: integer
+          format: int64
+        codecRevision:
+          type: integer
+        lastPublishedAt:
+          type: [string, 'null']
+          format: date-time
+        lastError:
+          type: [string, 'null']
+        lastErrorAt:
+          type: [string, 'null']
+          format: date-time
+    RProxyStatus:
+      type: object
+      properties:
+        namespace:
+          type: string
+        indexIdentity:
+          type: string
+        projectionVerified:
+          type: boolean
+        observedAt:
+          type: string
+          format: date-time
+    RepositoryUsageSnapshot:
+      type: object
+      required: [usage, calculatedAt, maxAgeSeconds]
+      properties:
+        usage:
+          type: object
+          description: Map keyed by decimal repository ID.
+          additionalProperties:
+            $ref: '#/components/schemas/RepositoryUsage'
+        calculatedAt:
+          type: string
+          format: date-time
+        maxAgeSeconds:
+          type: integer
+          format: int64
+    RepositoryUsage:
+      type: object
+      required: [assetCount, totalBytes, unknownSizeCount]
+      properties:
+        assetCount:
+          type: string
+          pattern: '^[0-9]+$'
+        totalBytes:
+          type: string
+          pattern: '^[0-9]+$'
+        unknownSizeCount:
+          type: string
+          pattern: '^[0-9]+$'

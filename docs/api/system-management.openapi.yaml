@@ -1,0 +1,469 @@
+openapi: 3.1.0
+info:
+  title: kkRepo System Management API
+  version: 1.6.0
+  description: |
+    System-level status, UI defaults, global outbound proxy, download offload,
+    and update-check endpoints. Administrative settings require the permissions
+    documented on each operation.
+servers:
+  - url: https://kkrepo.example.com
+    description: kkRepo server
+tags:
+  - name: System
+  - name: UI settings
+  - name: Network settings
+  - name: Updates
+paths:
+  /internal/status:
+    get:
+      tags: [System]
+      operationId: getInternalStatus
+      summary: Read the service status marker
+      description: Requires authentication. This endpoint returns a static startup marker and does not probe dependencies.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Service marker
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalStatus'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+
+  /internal/ui-settings:
+    get:
+      tags: [UI settings]
+      operationId: getUiSettings
+      summary: Read default UI language and theme
+      description: Publicly readable UI defaults and supported values.
+      security: []
+      responses:
+        '200':
+          description: UI defaults
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UiSettingsView'
+    put:
+      tags: [UI settings]
+      operationId: updateUiSettings
+      summary: Update default UI language and theme
+      description: Requires `nexus:settings:update`. Omitted or null fields retain their current values.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UiSettingsCommand'
+      responses:
+        '200':
+          description: Updated UI defaults
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UiSettingsView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+
+  /internal/proxy-settings:
+    get:
+      tags: [Network settings]
+      operationId: getOutboundProxySettings
+      summary: Read global outbound proxy settings
+      description: Requires `nexus:settings:read`. The proxy password is never returned.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Current proxy configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboundProxySettingsView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Network settings]
+      operationId: updateOutboundProxySettings
+      summary: Replace global outbound proxy settings
+      description: |
+        Requires `nexus:settings:update`. `revision` must match the value
+        previously read. The password is retained unless a new password is
+        supplied or `clearPassword` is true. `bypassHosts` is replaced by this
+        request; omitting it clears the list.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutboundProxySettingsCommand'
+      responses:
+        '200':
+          description: Saved proxy settings with an incremented revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutboundProxySettingsView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/revisionConflict'
+
+  /internal/download-offload:
+    get:
+      tags: [Network settings]
+      operationId: getDownloadOffloadSettings
+      summary: Read download-offload settings
+      description: Requires `nexus:settings:read`.
+      security:
+        - basicAuth: []
+      responses:
+        '200':
+          description: Saved settings, available File Blob Stores, and proxy presets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadOffloadSettingsView'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+    put:
+      tags: [Network settings]
+      operationId: updateDownloadOffloadSettings
+      summary: Save download-offload settings
+      description: |
+        Requires `nexus:settings:update`. `revision` must match the value
+        previously read. Enabling offload requires at least one currently
+        available File Blob Store. Store IDs are deduplicated.
+      security:
+        - basicAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownloadOffloadSettingsCommand'
+      responses:
+        '200':
+          description: Saved settings with an incremented revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadOffloadSettingsView'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '403':
+          $ref: '#/components/responses/forbidden'
+        '409':
+          $ref: '#/components/responses/revisionConflict'
+
+  /internal/version-update:
+    get:
+      tags: [Updates]
+      operationId: checkForVersionUpdate
+      summary: Check whether a newer kkRepo release is available
+      description: |
+        Public endpoint. Invalid `currentVersion` returns 400. If the release
+        source is unavailable or returns an invalid version, the endpoint
+        returns HTTP 200 with `status: unavailable` and null version fields.
+        Responses include `Cache-Control: no-store`.
+      security: []
+      parameters:
+        - name: currentVersion
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 64
+            pattern: '^[vV]?[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?$'
+          example: 1.2.3
+      responses:
+        '200':
+          description: Update check result
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionUpdateResponse'
+        '400':
+          $ref: '#/components/responses/badRequest'
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic authentication for an authorized kkRepo account.
+  responses:
+    unauthorized:
+      description: Authentication is required.
+    forbidden:
+      description: Authenticated caller lacks the required settings permission.
+    badRequest:
+      description: Invalid settings or version input.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    revisionConflict:
+      description: Settings revision has changed; reload settings and retry.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        status:
+          type: integer
+        error:
+          type: string
+        message:
+          type: string
+        path:
+          type: string
+    InternalStatus:
+      type: object
+      required: [service, status]
+      properties:
+        service:
+          type: string
+          const: kkrepo
+        status:
+          type: string
+          const: starting
+    UiLanguage:
+      type: string
+      enum: [browser, zh-CN, en, fr, de, es, it, pt-BR, nl, pl, ru, uk, ja, ko, tr]
+    UiTheme:
+      type: string
+      enum: [default, indigo, ocean, sunset, jfrog, nexus]
+    UiSettingsCommand:
+      type: object
+      properties:
+        defaultLanguage:
+          type: [string, 'null']
+          description: Canonical value from UiLanguage. Aliases such as `zh`, `zh_CN`, `en-US`, and `pt` are normalized.
+        defaultTheme:
+          type: [string, 'null']
+          description: One of UiTheme; values are normalized to lowercase.
+    UiSettingsView:
+      type: object
+      required:
+        - defaultLanguage
+        - supportedDefaultLanguages
+        - defaultTheme
+        - supportedDefaultThemes
+        - updatedAt
+      properties:
+        defaultLanguage:
+          $ref: '#/components/schemas/UiLanguage'
+        supportedDefaultLanguages:
+          type: array
+          items:
+            $ref: '#/components/schemas/UiLanguage'
+        defaultTheme:
+          $ref: '#/components/schemas/UiTheme'
+        supportedDefaultThemes:
+          type: array
+          items:
+            $ref: '#/components/schemas/UiTheme'
+        updatedAt:
+          type: string
+          format: date-time
+    OutboundProxySettingsCommand:
+      type: object
+      required: [revision, enabled]
+      properties:
+        revision:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        type:
+          type: [string, 'null']
+          enum: [HTTP, SOCKS, SOCKS5, null]
+          description: HTTP or SOCKS5 proxy type. SOCKS is accepted as an alias for SOCKS5.
+        host:
+          type: [string, 'null']
+          maxLength: 255
+        port:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 65535
+        username:
+          type: [string, 'null']
+          maxLength: 255
+        password:
+          type: [string, 'null']
+          writeOnly: true
+        clearPassword:
+          type: boolean
+          default: false
+        bypassHosts:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            description: Exact hostname or `*.example.com` subdomain pattern.
+    OutboundProxySettingsView:
+      type: object
+      required: [revision, enabled, passwordConfigured, bypassHosts]
+      properties:
+        revision:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        type:
+          type: [string, 'null']
+          enum: [HTTP, SOCKS, null]
+        host:
+          type: [string, 'null']
+        port:
+          type: [integer, 'null']
+        username:
+          type: [string, 'null']
+        passwordConfigured:
+          type: boolean
+        bypassHosts:
+          type: array
+          items:
+            type: string
+    DownloadOffloadSettingsCommand:
+      type: object
+      required: [revision, enabled, method, customHeader, customTarget]
+      properties:
+        revision:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        method:
+          type: string
+          enum: [nginx, openresty, tengine, angie, npm, ngf, caddy, apache, lighttpd, custom]
+        customHeader:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Valid dedicated HTTP response header name; required for all presets.
+        customTarget:
+          type: string
+          enum: [internal-uri, absolute-path]
+        storeIds:
+          type: [array, 'null']
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          description: Available File Blob Store IDs; enabling requires at least one.
+    DownloadOffloadSettingsView:
+      type: object
+      required:
+        - revision
+        - enabled
+        - method
+        - customHeader
+        - customTarget
+        - storeIds
+        - trustedProxies
+        - stores
+        - methods
+      properties:
+        revision:
+          type: integer
+          format: int64
+        enabled:
+          type: boolean
+        method:
+          type: string
+        customHeader:
+          type: string
+        customTarget:
+          type: string
+          enum: [internal-uri, absolute-path]
+        storeIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+        trustedProxies:
+          type: string
+          description: Configured trusted proxy addresses from server settings.
+        stores:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownloadOffloadStore'
+        methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/DownloadOffloadMethod'
+    DownloadOffloadStore:
+      type: object
+      required: [id, name, repositories]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        repositories:
+          type: array
+          items:
+            type: string
+    DownloadOffloadMethod:
+      type: object
+      required: [id, label]
+      properties:
+        id:
+          type: string
+          enum: [nginx, openresty, tengine, angie, npm, ngf, caddy, apache, lighttpd, custom]
+        label:
+          type: string
+        responseHeader:
+          type: [string, 'null']
+          description: Header used for the selected preset; null for custom.
+        target:
+          type: [string, 'null']
+          enum: [internal-uri, absolute-path, null]
+    VersionUpdateResponse:
+      type: object
+      required: [status, currentVersion, latestVersion, updateAvailable, releaseUrl]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]
+        currentVersion:
+          type: [string, 'null']
+        latestVersion:
+          type: [string, 'null']
+        updateAvailable:
+          type: [boolean, 'null']
+        releaseUrl:
+          type: [string, 'null']
+          format: uri
