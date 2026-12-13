@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/krabt/kkrepo-client/kkrepo"
@@ -20,15 +22,16 @@ func main() {
 }
 
 func run() error {
-	insecure, err := parseInsecureEnv(os.Getenv("KKREPO_INSECURE"))
-	if err != nil {
-		return err
-	}
+	baseURL := os.Getenv("KKREPO_URL")
+	// insecure, err := parseInsecureEnv(baseURL, os.Getenv("KKREPO_INSECURE"))
+	// if err != nil {
+	// 	return err
+	// }
 	return runWithConfig(
-		os.Getenv("KKREPO_URL"),
+		baseURL,
 		os.Getenv("KKREPO_ADMIN"),
 		os.Getenv("KKREPO_PASSWORD"),
-		insecure,
+		false,
 		os.Stdout,
 	)
 }
@@ -64,7 +67,11 @@ func runWithConfig(baseURL, admin, password string, insecure bool, output io.Wri
 	return nil
 }
 
-func parseInsecureEnv(value string) (bool, error) {
+func parseInsecureEnv(baseURL, value string) (bool, error) {
+	parsedURL, err := url.Parse(baseURL)
+	if err != nil || !strings.EqualFold(parsedURL.Scheme, "https") {
+		return false, nil
+	}
 	if value == "" {
 		return false, nil
 	}

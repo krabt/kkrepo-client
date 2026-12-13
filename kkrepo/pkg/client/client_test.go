@@ -52,6 +52,15 @@ func TestWithInsecureSkipVerifyDoesNotConfigureHTTP(t *testing.T) {
 	}
 }
 
+func TestNewClientKeepsTLSVerificationEnabledByDefault(t *testing.T) {
+	t.Setenv("KKREPO_INSECURE", "true")
+
+	apiClient := NewClient("https://registry.example")
+	if got := apiClient.httpClient.TLSClientConfig(); got != nil && got.InsecureSkipVerify {
+		t.Fatal("expected TLS verification to remain enabled without the explicit option")
+	}
+}
+
 func TestClientListsBlobStoresFromConfiguredServer(t *testing.T) {
 	config := testenv.Read(t)
 	options := []Option{WithBasicAuth(config.Admin, config.Password)}

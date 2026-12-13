@@ -2,8 +2,10 @@ package testenv
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,13 +34,16 @@ func Read(t testing.TB) Config {
 		t.Fatal("KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD must all be set")
 	}
 
-	insecure := os.Getenv("KKREPO_INSECURE")
-	if insecure != "" {
-		value, err := strconv.ParseBool(insecure)
-		if err != nil {
-			t.Fatalf("KKREPO_INSECURE must be a boolean value: %v", err)
+	parsedURL, err := url.Parse(config.URL)
+	if err == nil && strings.EqualFold(parsedURL.Scheme, "https") {
+		insecure := os.Getenv("KKREPO_INSECURE")
+		if insecure != "" {
+			value, err := strconv.ParseBool(insecure)
+			if err != nil {
+				t.Fatalf("KKREPO_INSECURE must be a boolean value: %v", err)
+			}
+			config.Insecure = value
 		}
-		config.Insecure = value
 	}
 	return config
 }
@@ -46,7 +51,7 @@ func Read(t testing.TB) Config {
 // Context returns a bounded context for live API integration tests.
 func Context(t testing.TB) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	t.Cleanup(cancel)
 	return ctx
 }

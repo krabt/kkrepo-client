@@ -32,7 +32,8 @@ func WithBasicAuth(username, password string) Option {
 
 // WithInsecureSkipVerify disables TLS certificate verification.
 // Use only in trusted development environments; it is vulnerable to
-// man-in-the-middle attacks.
+// man-in-the-middle attacks. It only applies to HTTPS base URLs; otherwise
+// certificate verification remains unchanged.
 func WithInsecureSkipVerify() Option {
 	return WithRestyOption(func(client *resty.Client) {
 		baseURL, err := url.Parse(client.BaseURL())

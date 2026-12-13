@@ -39,7 +39,7 @@ func TestRunWithConfiguredServer(t *testing.T) {
 	if baseURL == "" || admin == "" || password == "" {
 		t.Fatal("KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD must all be set")
 	}
-	insecure, err := parseInsecureEnv(os.Getenv("KKREPO_INSECURE"))
+	insecure, err := parseInsecureEnv(baseURL, os.Getenv("KKREPO_INSECURE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,18 +55,22 @@ func TestRunWithConfiguredServer(t *testing.T) {
 
 func TestParseInsecureEnv(t *testing.T) {
 	tests := []struct {
+		name    string
+		baseURL string
 		input   string
 		want    bool
 		wantErr bool
 	}{
-		{input: "", want: false},
-		{input: "false", want: false},
-		{input: "true", want: true},
-		{input: "invalid", wantErr: true},
+		{name: "HTTPS defaults to false", baseURL: "https://example.test", input: "", want: false},
+		{name: "HTTPS false", baseURL: "https://example.test", input: "false", want: false},
+		{name: "HTTPS true", baseURL: "https://example.test", input: "true", want: true},
+		{name: "invalid HTTPS value", baseURL: "https://example.test", input: "invalid", wantErr: true},
+		{name: "HTTP ignores true", baseURL: "http://example.test", input: "true", want: false},
+		{name: "HTTP ignores invalid value", baseURL: "http://example.test", input: "invalid", want: false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			got, err := parseInsecureEnv(tt.input)
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseInsecureEnv(tt.baseURL, tt.input)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseInsecureEnv() error = %v, wantErr %v", err, tt.wantErr)
 			}
