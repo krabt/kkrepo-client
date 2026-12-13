@@ -1,18 +1,18 @@
 package client
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"net/http"
-	"os"
 	"testing"
 
+	"github.com/krabt/kkrepo-client/kkrepo/internal/testenv"
 	"resty.dev/v3"
 )
 
 func TestWithInsecureSkipVerifyPreservesTLSSettings(t *testing.T) {
 	restyClient := resty.New()
+	restyClient.SetBaseURL("https://registry.example")
 	originalConfig := &tls.Config{ServerName: "registry.example"}
 	restyClient.SetTLSClientConfig(originalConfig)
 
@@ -37,24 +37,34 @@ func TestWithInsecureSkipVerifyPreservesTLSSettings(t *testing.T) {
 	}
 }
 
+func TestWithInsecureSkipVerifyDoesNotConfigureHTTP(t *testing.T) {
+	restyClient := resty.New()
+	restyClient.SetBaseURL("http://registry.example")
+
+	options := clientOptions{}
+	WithInsecureSkipVerify()(&options)
+	for _, configure := range options.restyOptions {
+		configure(restyClient)
+	}
+
+	if got := restyClient.TLSClientConfig(); got != nil {
+		t.Fatalf("HTTP URL TLS config = %+v, want nil", got)
+	}
+}
+
 func TestClientListsBlobStoresFromConfiguredServer(t *testing.T) {
-	baseURL := os.Getenv("KKREPO_URL")
-	admin := os.Getenv("KKREPO_ADMIN")
-	password := os.Getenv("KKREPO_PASSWORD")
-
-	if baseURL == "" && admin == "" && password == "" {
-		t.Skip("set KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD to run the API integration test")
-	}
-	if baseURL == "" || admin == "" || password == "" {
-		t.Fatal("KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD must all be set")
+	config := testenv.Read(t)
+	options := []Option{WithBasicAuth(config.Admin, config.Password)}
+	if config.Insecure {
+		options = append(options, WithInsecureSkipVerify())
 	}
 
-	apiClient := NewClient(baseURL, WithBasicAuth(admin, password))
+	apiClient := NewClient(config.URL, options...)
 	var response struct {
 		Stores []json.RawMessage `json:"stores"`
 	}
 	if err := apiClient.Do(
-		context.Background(),
+		testenv.Context(t),
 		http.MethodGet,
 		"internal/blob-stores",
 		nil,

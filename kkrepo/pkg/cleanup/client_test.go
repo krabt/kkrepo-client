@@ -1,16 +1,15 @@
 package cleanup
 
 import (
-	"context"
-	"os"
 	"testing"
 
+	"github.com/krabt/kkrepo-client/kkrepo/internal/testenv"
 	"github.com/krabt/kkrepo-client/kkrepo/pkg/client"
 )
 
 func TestListCapabilitiesFromConfiguredServer(t *testing.T) {
 	apiClient := configuredClient(t)
-	capabilities, err := NewClient(apiClient).ListCapabilities(context.Background())
+	capabilities, err := NewClient(apiClient).ListCapabilities(testenv.Context(t))
 	if err != nil {
 		t.Fatalf("list cleanup capabilities: %v", err)
 	}
@@ -21,7 +20,7 @@ func TestListCapabilitiesFromConfiguredServer(t *testing.T) {
 
 func TestListPoliciesFromConfiguredServer(t *testing.T) {
 	apiClient := configuredClient(t)
-	page, err := NewClient(apiClient).ListPolicies(context.Background(), ListPoliciesParams{})
+	page, err := NewClient(apiClient).ListPolicies(testenv.Context(t), ListPoliciesParams{})
 	if err != nil {
 		t.Fatalf("list cleanup policies: %v", err)
 	}
@@ -32,14 +31,10 @@ func TestListPoliciesFromConfiguredServer(t *testing.T) {
 
 func configuredClient(t *testing.T) *client.Client {
 	t.Helper()
-	baseURL := os.Getenv("KKREPO_URL")
-	admin := os.Getenv("KKREPO_ADMIN")
-	password := os.Getenv("KKREPO_PASSWORD")
-	if baseURL == "" && admin == "" && password == "" {
-		t.Skip("set KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD to run cleanup API integration tests")
+	config := testenv.Read(t)
+	options := []client.Option{client.WithBasicAuth(config.Admin, config.Password)}
+	if config.Insecure {
+		options = append(options, client.WithInsecureSkipVerify())
 	}
-	if baseURL == "" || admin == "" || password == "" {
-		t.Fatal("KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD must all be set")
-	}
-	return client.NewClient(baseURL, client.WithBasicAuth(admin, password))
+	return client.NewClient(config.URL, options...)
 }

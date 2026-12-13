@@ -122,14 +122,17 @@ go test ./...
 go vet ./...
 ```
 
-The live-server integration check reads `KKREPO_URL`, `KKREPO_ADMIN`, and
-`KKREPO_PASSWORD`; it skips when the required configuration is absent. To run
-the manual read-only verification program:
+Live-server integration checks read `KKREPO_URL`, `KKREPO_ADMIN`, and
+`KKREPO_PASSWORD`; they skip when the required configuration is absent.
+`KKREPO_INSECURE` is an optional boolean, defaulting to `false`; it only applies
+to HTTPS URLs and has no effect on plain HTTP. To run the manual read-only verification program:
 
 ```sh
 export KKREPO_URL="https://your-kkrepo-host"
 export KKREPO_ADMIN="your-admin-user"
 export KKREPO_PASSWORD="<retrieve securely>"
+# Optional; use only for trusted development servers with self-signed certificates.
+export KKREPO_INSECURE="true"
 go run .
 ```
 

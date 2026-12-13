@@ -3,21 +3,20 @@ package kkrepo
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
+
+	"github.com/krabt/kkrepo-client/kkrepo/internal/testutil"
 )
 
 func TestNewClientAggregatesServices(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/internal/blob-stores" {
+	httpClient := testutil.NewHTTPClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Path != "/prefix/internal/blob-stores" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"stores":[{"id":1,"name":"store"}]}`))
-	}))
-	defer server.Close()
+		return testutil.NewResponse(r, http.StatusOK, `{"stores":[{"id":1,"name":"store"}]}`), nil
+	})
 
-	client := NewClient(server.URL)
+	client := NewClient("https://example.test/prefix", WithHTTPClient(httpClient))
 	if client.BlobStores == nil ||
 		client.Cleanup == nil ||
 		client.DockerRegistry == nil ||

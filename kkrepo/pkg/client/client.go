@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"resty.dev/v3"
@@ -34,6 +35,11 @@ func WithBasicAuth(username, password string) Option {
 // man-in-the-middle attacks.
 func WithInsecureSkipVerify() Option {
 	return WithRestyOption(func(client *resty.Client) {
+		baseURL, err := url.Parse(client.BaseURL())
+		if err != nil || !strings.EqualFold(baseURL.Scheme, "https") {
+			return
+		}
+
 		tlsConfig := client.TLSClientConfig()
 		if tlsConfig == nil {
 			tlsConfig = &tls.Config{}

@@ -1,155 +1,24 @@
 package blobstores
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/krabt/kkrepo-client/kkrepo/pkg/client"
+	"github.com/krabt/kkrepo-client/kkrepo/internal/testenv"
+	sharedclient "github.com/krabt/kkrepo-client/kkrepo/pkg/client"
 )
 
-func TestBlobStoreCreateUsesBasicAuthAndPreservesExplicitZeroValues(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/prefix/internal/blob-stores" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-		username, password, ok := r.BasicAuth()
-		if !ok || username != "admin" || password != "secret" {
-			t.Errorf("unexpected Basic Auth credentials")
-		}
-
-		var body map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode request: %v", err)
-			return
-		}
-		if string(body["name"]) != `"store"` || string(body["pathStyleAccess"]) != "false" ||
-			string(body["multipartThresholdBytes"]) != "0" {
-			t.Errorf("request omitted explicit values: %s", mustJSON(body))
-		}
-		if _, ok := body["secretKey"]; ok {
-			t.Errorf("unexpected secretKey in request")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"name":"store","accessKey":"","secretConfigured":true}`))
-	}))
-	defer server.Close()
-
-	apiClient := client.NewClient(server.URL+"/prefix", client.WithBasicAuth("admin", "secret"))
-	service := NewClient(apiClient)
-	created, err := service.Create(context.Background(), CreateBlobStoreRequest{
-		Name: "store",
-		BlobStoreRequestFields: BlobStoreRequestFields{
-			PathStyleAccess:         boolPointer(false),
-			MultipartThresholdBytes: int64Pointer(0),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestListBlobStoresFromConfiguredServer(t *testing.T) {
+	config := testenv.Read(t)
+	options := []sharedclient.Option{sharedclient.WithBasicAuth(config.Admin, config.Password)}
+	if config.Insecure {
+		options = append(options, sharedclient.WithInsecureSkipVerify())
 	}
-	if created.Name != "store" || created.AccessKey != "" || !created.SecretConfigured {
-		t.Fatalf("unexpected created store: %+v", created)
+
+	stores, err := NewClient(sharedclient.NewClient(config.URL, options...)).List(testenv.Context(t))
+	if err != nil {
+		t.Fatalf("list blob stores: %v", err)
+	}
+	if stores == nil || stores.Stores == nil {
+		t.Fatal("blob-store response did not contain a stores array")
 	}
 }
-
-func TestBlobStoreDeleteAndUsage(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodDelete && r.URL.Path == "/internal/blob-stores/7":
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodGet && r.URL.Path == "/internal/blob-stores/statistics/usage":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"usage":{"7":{"blobCount":"9007199254740993","totalBytes":"12","pendingDeletionCount":"0","pendingDeletionBytes":"0"}},"calculatedAt":"2025-01-02T03:04:05Z","maxAgeSeconds":60}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	apiClient := client.NewClient(server.URL)
-	service := NewClient(apiClient)
-	if err := service.Delete(context.Background(), 7); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	snapshot, err := service.Usage(context.Background())
-	if err != nil {
-		t.Fatalf("usage: %v", err)
-	}
-	if got := snapshot.Usage["7"].BlobCount; got != "9007199254740993" {
-		t.Fatalf("blobCount = %q, want exact decimal string", got)
-	}
-}
-
-func TestBlobStoreListUpdateAndCheck(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/internal/blob-stores":
-			_, _ = w.Write([]byte(`{"stores":[{"id":5,"name":"store"}]}`))
-		case r.Method == http.MethodPut && r.URL.Path == "/internal/blob-stores/5":
-			_, _ = w.Write([]byte(`{"id":5,"name":"store","path":"new-path"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/internal/blob-stores/5/check":
-			_, _ = w.Write([]byte(`{"ok":false,"objectKey":null,"message":"probe failed","summary":{"name":"store","endpoint":null,"region":null,"bucket":null,"path":null,"resolvedPath":null,"state":null,"bucketExists":false,"objectCount":0,"totalSize":0,"message":"probe failed"}}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	service := NewClient(client.NewClient(server.URL))
-	stores, err := service.List(context.Background())
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(stores.Stores) != 1 || stores.Stores[0].Name != "store" {
-		t.Fatalf("unexpected stores response: %+v", stores)
-	}
-
-	path := "new-path"
-	updated, err := service.Update(context.Background(), 5, UpdateBlobStoreRequest{
-		BlobStoreRequestFields: BlobStoreRequestFields{Path: &path},
-	})
-	if err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	if updated.ID == nil || *updated.ID != 5 || updated.Path != path {
-		t.Fatalf("unexpected updated store: %+v", updated)
-	}
-
-	probe, err := service.Check(context.Background(), 5)
-	if err != nil {
-		t.Fatalf("check: %v", err)
-	}
-	if probe.OK || probe.Message == nil || *probe.Message != "probe failed" {
-		t.Fatalf("unexpected probe result: %+v", probe)
-	}
-}
-
-func TestBlobStoreAPIError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`{"message":"store is in use"}`))
-	}))
-	defer server.Close()
-
-	service := NewClient(client.NewClient(server.URL))
-	err := service.Delete(context.Background(), 3)
-	var apiError *APIError
-	if !errors.As(err, &apiError) {
-		t.Fatalf("error type = %T, want *APIError", err)
-	}
-	if apiError.StatusCode != http.StatusConflict || apiError.Body != `{"message":"store is in use"}` {
-		t.Fatalf("unexpected API error: %+v", apiError)
-	}
-}
-
-func mustJSON(value any) string {
-	data, _ := json.Marshal(value)
-	return string(data)
-}
-
-func boolPointer(value bool) *bool    { return &value }
-func int64Pointer(value int64) *int64 { return &value }

@@ -118,12 +118,15 @@ go vet ./...
 ```
 
 真实服务集成检查从 `KKREPO_URL`、`KKREPO_ADMIN` 和 `KKREPO_PASSWORD` 读取配置；
-缺少所需配置时会跳过。运行手动只读验证程序：
+缺少所需配置时会跳过。`KKREPO_INSECURE` 是可选布尔值，默认关闭；仅对 HTTPS 生效，
+使用普通 HTTP 时不会配置 TLS。运行手动只读验证程序：
 
 ```sh
 export KKREPO_URL="https://your-kkrepo-host"
 export KKREPO_ADMIN="your-admin-user"
 export KKREPO_PASSWORD="<retrieve securely>"
+# 仅在可信开发环境使用自签名证书时设置。
+export KKREPO_INSECURE="true"
 go run .
 ```
 

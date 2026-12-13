@@ -1,26 +1,21 @@
 package systemmanagement
 
 import (
-	"context"
-	"os"
 	"testing"
 
+	"github.com/krabt/kkrepo-client/kkrepo/internal/testenv"
 	"github.com/krabt/kkrepo-client/kkrepo/pkg/client"
 )
 
 func TestReadStatusAndSettingsFromConfiguredServer(t *testing.T) {
-	baseURL := os.Getenv("KKREPO_URL")
-	admin := os.Getenv("KKREPO_ADMIN")
-	password := os.Getenv("KKREPO_PASSWORD")
-	if baseURL == "" && admin == "" && password == "" {
-		t.Skip("set KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD to run system API integration tests")
-	}
-	if baseURL == "" || admin == "" || password == "" {
-		t.Fatal("KKREPO_URL, KKREPO_ADMIN, and KKREPO_PASSWORD must all be set")
+	config := testenv.Read(t)
+	options := []client.Option{client.WithBasicAuth(config.Admin, config.Password)}
+	if config.Insecure {
+		options = append(options, client.WithInsecureSkipVerify())
 	}
 
-	apiClient := NewClient(client.NewClient(baseURL, client.WithBasicAuth(admin, password)))
-	ctx := context.Background()
+	apiClient := NewClient(client.NewClient(config.URL, options...))
+	ctx := testenv.Context(t)
 
 	status, err := apiClient.GetInternalStatus(ctx)
 	if err != nil {
